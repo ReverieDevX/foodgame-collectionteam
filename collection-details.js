@@ -1,0 +1,247 @@
+"use strict";
+
+function renderCollectionCards(id, cards) {
+  byId(id).replaceChildren(...cards.map(([label, value]) => {
+    const card = document.createElement("div");
+    const title = document.createElement("span");
+    const stat = document.createElement("strong");
+    title.textContent = label;
+    stat.textContent = value;
+    card.append(title, stat);
+    return card;
+  }));
+}
+
+function showCollectionTeam() {
+  const { job, loadouts, edited, locked } = collectionResult;
+  const summary = summarizeCollectionTeam(collectionCatalog, loadouts, job);
+  collectionResult.summary = summary;
+  const { team, points, aura, stage, activeJob, yield: yieldEstimate } = summary;
+  if (!team.length) {
+    renderEmptyCollectionTeam(job.people);
+    collectStatus.dataset.kind = edited ? "" : "partial";
+    collectStatus.textContent = edited ? `${job.area}的队伍已清空，可重新查询。` : "当前条件下没有可用队伍。";
+    return;
+  }
+  for (const id of ["collection-metrics", "collection-bonus-footer", "collection-bonus-details"]) byId(id).hidden = false;
+  const achieved = points >= job.target;
+  const baseSeconds = job.mode === "veg" ? job.map?.time?.[team.length - 1] ?? 0 : (job.mode === "jade" ? team.length * 2 : 22) * 3600;
+  const duration = guideDuration(collectionHours(baseSeconds, summary.bonuses.timeReduction));
+  const unit = collectionModes[job.mode].unit;
+  const name = job.item ? `${job.area} · ${job.item}` : `${job.area} · ${job.label}`;
+  const countNote = !edited && team.length < job.people ? ` · 所选人数为 ${job.people} 人` : "";
+  const targetNote = !job.target ? "" : achieved ? " · 已达到目标档位" : ` · 距目标还差 ${job.target - points} 点`;
+  const resultNote = [locked && "已锁定", collectionResult.pinsOnly && "仅保留已锁厨师", edited && "已调整"]
+    .filter(Boolean).map((item) => " · " + item).join("");
+  const unmatched = edited || pinsForCollection(job)?.size ? team.filter((entry) => !entry.eligible).length : 0;
+  const unmatchedNote = unmatched ? `，${unmatched} 位厨师的主采集项已不符合查询筛选` : "";
+  collectStatus.dataset.kind = achieved && (!countNote || edited) ? "success" : "partial";
+  const materialNote = job.material ? ` · 优先 ${job.material} ${yieldNumber(summary.goalRate)} 份/小时` : "";
+  collectStatus.textContent = `${name} · ${team.length} 人${targetNote}${materialNote}${resultNote}${countNote}${unmatchedNote}。`;
+  renderCollectionCards("collection-metrics", [
+    [job.mode === "condiment" ? `${job.label}技法合计` : "队伍采集点", job.target ? `${points} / ${job.target}` : String(points)],
+    ["当前档位", stage ? `${stage} 点` : "未达首档"],
+    ["单次耗时", duration],
+  ]);
+  byId("collection-yield-metrics").hidden = !unit;
+  renderCollectionCards("collection-yield-metrics", [
+    ["单次采集范围", yieldEstimate ? `${yieldNumber(yieldEstimate.minimum)}–${yieldNumber(yieldEstimate.maximum)} ${unit}` : "—"],
+    ["单次平均", yieldEstimate ? `${yieldNumber(yieldEstimate.average)} ${unit}` : "—"],
+    ...["每小时", "每天", "每轮（35 天）"].map((label, index) =>
+      [label, yieldEstimate ? `${yieldNumber(collectionYieldPeriods(yieldEstimate.hourly)[index])} ${unit}` : "—"]),
+  ]);
+  byId("collection-veg-output").hidden = job.mode !== "veg";
+  if (job.mode === "veg") {
+    const rows = (yieldEstimate?.materials || []).map((item) => {
+      const row = document.createElement("tr");
+      const material = item.seasonBonus ? { text: item.name, detail: `加成季基础 +${item.seasonBonus} 份` } : item.name;
+      row.append(...[material, `${yieldNumber(item.minimum)}–${yieldNumber(item.maximum)}`, yieldNumber(item.average), ...collectionYieldPeriods(item.hourly).map(yieldNumber)].map(renderCell));
+      return row;
+    });
+    if (!rows.length) {
+      const row = document.createElement("tr");
+      const cell = renderCell("当前采集点数尚未解锁食材。");
+      cell.colSpan = 6;
+      row.append(cell);
+      rows.push(row);
+    }
+    byId("collection-veg-rows").replaceChildren(...rows);
+  }
+  byId("collection-total-bonus").textContent = signedPoints(summary.bonuses.score);
+  showCollectionBreakdown(summary, job);
+  byId("collection-rows").replaceChildren(...team.map((entry, index) => {
+    const { chef, equip, ambers, level, material, critical, condiment, teamAura } = entry;
+    const slots = diskLayout(collectionCatalog.disks.get(recordId(chef.disk)));
+    const jades = ambers.map((amber, index) => {
+      if (!amber) return "";
+      const suit = collectionCatalog.amberSuits.get(amber.amberSuitId);
+      const color = slots[index];
+      const slot = color == null ? `孔 ${index + 1}` : diskColors[color];
+      return `${slot} · ${amber.name}${suit ? `（${suit.name}）` : ""}`;
+    }).filter(Boolean).join("、");
+    const suits = entry.suits.map((suit) => {
+      const effects = skillRecords(collectionCatalog, suit.skill).map(({ desc }) => plainDescription(desc)).join("、");
+      return `${suit.name}（${effects}）`;
+    }).join("；");
+    const diskData = collectionCatalog.disks.get(recordId(chef.disk));
+    const disk = diskData ? [
+      `盘级 ${level}${jades ? " · " + jades : ""}`,
+      suits ? `成套 ${suits}` : "",
+    ].filter(Boolean).join("\n") : "";
+    const pointsText = aura ? `${entry.points} ＋ ${aura}（队内）` : String(entry.points);
+    const auraText = teamAura ? `\n提供队内 +${teamAura}/人` : "";
+    const suitDelta = suits ? collectionSuitDelta(collectionCatalog, entry, activeJob) : null;
+    const suitContributions = suitDelta ? [
+      suitDelta.points ? `${job.mode === "condiment" ? "口味点" : "采集点"} +${suitDelta.points}` : "",
+      suitDelta.material ? `素材 ${signedPoints(suitDelta.material)}` : "",
+      suitDelta.critical ? `概率折算 ${signedPoints(suitDelta.critical)}` : "",
+      suitDelta.condiment ? `该档调料 ${signedPoints(suitDelta.condiment)}` : "",
+    ].filter(Boolean) : [];
+    const gainText = [
+      material ? `素材 ${signedPoints(material)}` : "",
+      critical ? `概率折算 ${signedPoints(critical)}` : "",
+      condiment ? `该档调料 ${signedPoints(condiment)}` : "",
+      suitContributions.length ? `其中套装 · ${suitContributions.join("、")}` : "",
+    ].filter(Boolean).join("\n");
+    const row = document.createElement("tr");
+    const values = [chef.name, pointsText + auraText, equip?.name || "", disk, gainText, signedPoints(entry.score)];
+    for (const [column, value] of values.entries()) {
+      const td = renderCell(value);
+      td.classList.add("guide-cell-wrap");
+      const chefLocked = collectionChefLocked(collectionResult, loadouts[index]);
+      if ((column === 0 && !chefLocked) || column === 2 || (column === 3 && diskData)) {
+        const type = column === 0 ? "chef" : column === 2 ? "equip" : "jade";
+        td.append(collectionEditButton(collectionResult, index, type));
+      }
+      if (column === 0 && !locked) {
+        const actions = document.createElement("div");
+        actions.className = "collection-member-actions";
+        actions.append(collectionPinButton(collectionResult, loadouts[index]), collectionRemoveButton(collectionResult, loadouts[index], index));
+        td.append(actions);
+      }
+      row.append(td);
+    }
+    return row;
+  }), ...collectionEmptyRows(Math.max(0, (job.people || (edited ? 5 : team.length)) - team.length)));
+}
+
+function showCollectionBreakdown(summary, job) {
+  const list = document.createElement("ul");
+  for (const entry of summary.team) {
+    const item = document.createElement("li");
+    const name = document.createElement("strong");
+    name.textContent = entry.chef.name;
+    const terms = entry.criticalTerms.map(({ chance, value }) => `${yieldNumber(chance)}% × ${signedPoints(value)}`);
+    const parts = [`固定素材 ${signedPoints(entry.material)}`];
+    if (terms.length) parts.push(`概率（${terms.join(" ＋ ")} = ${signedPoints(entry.critical)}）`);
+    if (entry.timeReduction) parts.push(`采集时间 −${yieldNumber(entry.timeReduction)}%`);
+    if (entry.condiment) parts.push(`该档调料 ${signedPoints(entry.condiment)}`);
+    item.append(name, ` ${parts.join(" ＋ ")} → ${signedPoints(entry.score)}`);
+    list.append(item);
+  }
+  if (summary.baseTraining) {
+    const item = document.createElement("li");
+    item.textContent = `账号采集基修 ${signedPoints(summary.baseTraining)}（整队计入一次）`;
+    list.append(item);
+  }
+  const total = document.createElement("p");
+  const contributions = summary.team.map((entry) => signedPoints(entry.score));
+  if (summary.baseTraining) contributions.push(`${signedPoints(summary.baseTraining)} 基修`);
+  total.textContent = `期望采集加成 ${contributions.join(" ＋ ")} = ${signedPoints(summary.bonuses.score)}`;
+  const panel = byId("collection-breakdown");
+  panel.replaceChildren(list, total);
+  if (summary.yield) {
+    const base = collectionYieldAt(job, summary.points, summary.team.length);
+    const calculation = document.createElement("p");
+    const items = base.materials || [base];
+    const min = items.reduce((sum, item) => sum + item.min, 0);
+    const max = items.reduce((sum, item) => sum + item.max, 0);
+    const unit = collectionModes[job.mode].unit;
+    const seasonal = summary.yield.seasonBonus
+      ? `加成季 ${harvestSeasonDays} 天，每次基础产量加 ${summary.yield.seasonBonus} ${unit}。其余 ${harvestSeasonCycleDays - harvestSeasonDays} 天按基础产量计算。` : "";
+    const monthly = job.monthly ? "，月卡再乘 1.1 并向上取整" : "";
+    const independence = summary.bonuses.criticalTerms.length > 1 ? "多项暴击按独立触发估算。" : "";
+    calculation.textContent = `每次基础区间 ${min}–${max} ${unit}。${seasonal}各情况分别乘采集倍率并向上取整${monthly}，随后按概率${seasonal ? "和季节天数" : ""}加权。${independence}每小时约 ${yieldNumber(summary.yield.average)} ÷ ${yieldNumber(base.hours)} = ${yieldNumber(summary.yield.hourly)} ${unit}。`;
+    panel.append(calculation);
+  }
+  if (job.material) panel.append(renderPriorityHarvest(summary, job));
+}
+
+function renderPriorityHarvest(summary, job) {
+  const section = document.createElement("details");
+  section.className = "priority-harvest";
+  const heading = document.createElement("summary");
+  heading.textContent = `优先食材 · ${job.material}计算过程`;
+  section.append(heading);
+  const steps = priorityHarvestCalculation(job, summary.points, summary.team.length, summary.bonuses);
+  if (!steps) {
+    const notice = document.createElement("p");
+    notice.textContent = `达到 ${job.map.materials.find(({ name }) => name === job.material).skill} 点后可采集该食材。`;
+    section.append(notice);
+    return section;
+  }
+  const { base, seasons, average } = steps;
+  const seasonal = seasons.length > 1;
+  const number = (value) => String(Number(value.toFixed(10)));
+  const percent = (value) => `${number(value)}%`;
+  const sum = (values) => values.join(" ＋ ") || "0%";
+  const fixed = summary.team.filter(({ material }) => material).map(({ chef, material }) => `${chef.name} ${percent(material)}`);
+  if (summary.baseTraining) fixed.push(`账号基修 ${percent(summary.baseTraining)}`);
+  const critical = summary.team.flatMap(({ chef, criticalTerms }) => criticalTerms.filter(({ value }) => value)
+    .map(({ chance, value }) => `${chef.name} · 触发概率 ${percent(chance)} · 触发时追加 ${signedPoints(value)}`));
+  const seconds = collectionHours(job.map.time[summary.team.length - 1], summary.bonuses.timeReduction);
+  const threshold = job.map.materials.find(({ name }) => name === job.material).skill;
+  const labels = ["下限", "上限"];
+  const seasonRows = seasons.flatMap(({ addition, days, afterSeason, scenarios, average: seasonAverage }) => {
+    const title = seasonal ? (addition ? "加成季" : "普通季") : "";
+    return [
+      seasonal && [`${title} · ${days} 天`,
+        ...labels.map((label, i) => `${label} = ${base[i]} ＋ ${addition} = ${afterSeason[i]} 份`)],
+      ...scenarios.map(({ bonus, probability, totalBonus, beforeSkillRounding, afterSkill, beforeMonthlyRounding, final,
+        average: scenarioAverage }) => {
+        const multiplier = (100 + totalBonus) / 100;
+        const label = critical.length === 1 ? (bonus ? "暴击" : "不暴击")
+          : critical.length ? `暴击增量 ${signedPoints(bonus)}` : "无暴击加成";
+        return [`${title && title + " · "}${label}（概率 ${percent(probability * 100)}）`,
+          `采集倍率 = 1 ＋ ${percent(summary.bonuses.material)} ＋ ${percent(bonus)} = ${number(multiplier)}`,
+          ...labels.map((side, i) => `${side} = ⌈max(0, ${afterSeason[i]} × ${number(multiplier)})⌉ = ⌈${number(beforeSkillRounding[i])}⌉ = ${afterSkill[i]} 份`),
+          ...(job.monthly ? labels.map((side, i) => `月卡后${side} = ⌈${afterSkill[i]} × 1.1⌉ = ⌈${number(beforeMonthlyRounding[i])}⌉ = ${final[i]} 份`) : []),
+          `该情况单次平均 = (${final[0]} ＋ ${final[1]}) ÷ 2 = ${number(scenarioAverage)} 份`];
+      }),
+      [`${title && title + " · "}按概率加权单次平均`,
+        `单次期望 = ${scenarios.map(({ average, probability }) => `${number(average)} × ${percent(probability * 100)}`).join(" ＋ ")} = ${number(seasonAverage)} 份`],
+    ];
+  });
+  const rows = [
+    ["查基础产量", `${job.area} · ${summary.team.length} 人 · 当前 ${summary.points} 点 · 此食材需 ${threshold} 点`,
+      `图鉴的单次基础下限 = ${base[0]} 份，基础上限 = ${base[1]} 份`],
+    ["查固定加成和暴击条件",
+      `固定加成 = ${sum(fixed)} = ${percent(summary.bonuses.material)}`,
+      ...critical],
+    ...seasonRows,
+    seasonal && ["按季节天数加权",
+      `周期单次期望 = (${seasons.map(({ average, days }) => `${number(average)} × ${days}`).join(" ＋ ")}) ÷ ${harvestSeasonCycleDays} = ${number(average)} 份`],
+    ["换算每小时产量",
+      `单次耗时 = ${seconds} 秒（${guideDuration(seconds)}）= ${seconds} ÷ 3600 小时`,
+      `每小时 = ${number(average)} ÷ (${seconds} ÷ 3600) ${summary.goalRate === Number(yieldNumber(summary.goalRate)) ? "=" : "≈"} ${yieldNumber(summary.goalRate)} 份/小时`],
+  ];
+  const list = document.createElement("ol");
+  for (const [title, ...formulas] of rows.filter(Boolean)) {
+    const item = document.createElement("li");
+    const caption = document.createElement("strong");
+    caption.textContent = title;
+    item.append(caption);
+    for (const formula of formulas) {
+      const line = document.createElement("span");
+      line.textContent = formula;
+      item.append(line);
+    }
+    list.append(item);
+  }
+  const note = document.createElement("p");
+  const estimate = summary.yield.materials.find(({ name }) => name === job.material);
+  const independence = critical.length > 1 ? "多项暴击按各自独立触发估算，相同增量的概率合并。" : "";
+  note.textContent = `⌈x⌉ 表示向上取整。${independence}食材表的单次范围为所有可发生情况中的最小值到最大值（${estimate.minimum}–${estimate.maximum} 份）。`;
+  section.append(list, note);
+  return section;
+}

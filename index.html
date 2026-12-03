@@ -1,0 +1,548 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>账号档案 · 爆炒江湖</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./archive-records.js" defer></script>
+  <script src="./app.js" defer></script>
+  <script src="./guide.js" defer></script>
+  <script src="./collection-yield.js" defer></script>
+  <script src="./collection-model.js" defer></script>
+  <script src="./collection-loadouts.js" defer></script>
+  <script src="./collection-search.js" defer></script>
+  <script src="./collection-joint-search.js" defer></script>
+  <script src="./account-training.js" defer></script>
+  <script src="./chef-loadout-editor.js" defer></script>
+  <script src="./amber.js" defer></script>
+  <script src="./collection-config.js" defer></script>
+  <script src="./collection-food-guide.js" defer></script>
+  <script src="./collection-editor.js" defer></script>
+  <script src="./collection-board.js" defer></script>
+  <script src="./collection-details.js" defer></script>
+  <script src="./collection.js" defer></script>
+  <script src="./collection-plan.js" defer></script>
+  <script src="./collection-plan-image.js" defer></script>
+  <script src="./account-profiles.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap masthead-inner">
+      <div class="brand"><span class="seal" aria-hidden="true">炒</span>爆炒江湖</div>
+      <nav class="mode-nav" aria-label="页面">
+        <a href="#account" id="account-link" aria-current="page">账号档案</a>
+        <a href="#guide" id="guide-link">游戏图鉴</a>
+        <a href="#chefs" id="amber-link">厨师</a>
+        <a href="#collection" id="collection-link">采集配队</a>
+      </nav>
+      <span class="state" id="archive-state">尚未导入</span>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div id="account-view">
+    <section class="intro" aria-labelledby="title">
+      <div>
+        <h1 id="title">账号档案</h1>
+        <p>查询你的厨师、菜谱与已装备道具。</p>
+      </div>
+      <button type="button" class="button secondary" id="demo">查看示例</button>
+    </section>
+
+    <section class="import-panel" aria-labelledby="import-title">
+      <div>
+        <h2 id="import-title">账号管理</h2>
+        <div class="account-switcher form-actions">
+          <label for="account-profile">当前账号</label>
+          <select id="account-profile" disabled></select>
+          <button class="button secondary" id="account-rename" type="button" disabled>重命名</button>
+          <button class="button secondary" id="clear" type="button" disabled>移除</button>
+        </div>
+      </div>
+      <form id="import-form" autocomplete="off">
+        <label for="code">游戏校验码</label>
+        <div class="form-actions">
+          <input id="code" type="password" placeholder="粘贴校验码" required autocomplete="off"
+            autocapitalize="off" spellcheck="false" aria-describedby="code-note import-status">
+          <button class="button primary" id="submit" type="submit">新增账号</button>
+          <button class="button secondary" id="account-update" type="submit" disabled>更新当前账号</button>
+        </div>
+        <p class="fineprint" id="code-note">在游戏内打开「头像 → 设置 → 白菜菊花」复制校验码。档案和网页改动保存在此浏览器；更新当前账号会覆盖该账号的网页配置。</p>
+        <p id="import-status" class="feedback" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+
+    <section class="records training-panel" aria-labelledby="account-training-title">
+      <div class="results-header">
+        <div>
+          <h2 id="account-training-title">基修与修炼加成</h2>
+          <p id="account-training-status" role="status">导入档案后按已修炼厨师统计，也可以读取图鉴试算。</p>
+        </div>
+        <div class="form-actions">
+          <button class="button secondary" id="account-all-chefs" type="button" aria-pressed="false">读取全厨师</button>
+          <button class="button secondary" id="account-full-training" type="button" aria-pressed="false">读取全修炼</button>
+        </div>
+      </div>
+      <p class="training-collect-note" id="training-collect-note" hidden>肉、鱼、菜、面的基修分别计入对应菜地的采集加成。</p>
+      <div class="training-groups" id="account-training-groups" hidden></div>
+    </section>
+
+    <section class="stats" aria-label="档案概览">
+      <div class="stat"><span>已记录的持有厨师</span><strong id="chef-count">—</strong></div>
+      <div class="stat"><span>已记录的持有菜谱</span><strong id="recipe-count">—</strong></div>
+      <div class="stat"><span>已绑定厨具</span><strong id="equip-count">—</strong></div>
+      <div class="stat"><span>已装备遗玉</span><strong id="amber-count">—</strong></div>
+    </section>
+
+    <section class="records" aria-label="档案查询">
+      <div class="tabs" role="tablist" aria-label="档案分类">
+        <button type="button" role="tab" id="tab-chefs" aria-controls="results-panel" aria-selected="true" data-tab="chefs">厨师</button>
+        <button type="button" role="tab" id="tab-recipes" aria-controls="results-panel" aria-selected="false" tabindex="-1" data-tab="recipes">菜谱</button>
+        <button type="button" role="tab" id="tab-equips" aria-controls="results-panel" aria-selected="false" tabindex="-1" data-tab="equips">厨具</button>
+        <button type="button" role="tab" id="tab-ambers" aria-controls="results-panel" aria-selected="false" tabindex="-1" data-tab="ambers">遗玉</button>
+        <button type="button" role="tab" id="tab-bonuses" aria-controls="results-panel" aria-selected="false" tabindex="-1" data-tab="bonuses">账号加成</button>
+      </div>
+      <div id="results-panel" role="tabpanel" aria-labelledby="tab-chefs">
+        <div class="results-header">
+          <div>
+            <h2 id="list-title">厨师档案</h2>
+            <p id="list-note">档案返回的厨师、修炼状态和遗玉盘等级。</p>
+          </div>
+          <div class="filters">
+            <label for="search" class="sr-only">搜索档案</label>
+            <input id="search" type="search" placeholder="搜索名称、编号或技法" disabled>
+            <label for="filter" class="sr-only">筛选状态</label>
+            <select id="filter" disabled></select>
+          </div>
+        </div>
+        <div class="empty" id="empty">
+          <span class="empty-icon" aria-hidden="true">档</span>
+          <strong id="empty-title">等待导入档案</strong>
+          <p id="empty-note">导入后可按名称或编号查找记录。</p>
+        </div>
+        <div class="table-scroll" id="table-wrap" hidden>
+          <table id="results" aria-label="查询结果">
+            <thead><tr id="columns"></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <div class="pagination" id="pagination" hidden>
+          <span id="page-summary" role="status"></span>
+          <div>
+            <button class="button secondary" id="prev" type="button">上一页</button>
+            <button class="button secondary" id="next" type="button">下一页</button>
+          </div>
+        </div>
+      </div>
+    </section>
+    </div>
+
+    <div id="guide-view" hidden>
+      <section class="intro" aria-labelledby="guide-title">
+        <div>
+          <h1 id="guide-title">游戏图鉴</h1>
+          <p>浏览白菜菊花公开的游戏数据，无需校验码。</p>
+        </div>
+      </section>
+
+      <div class="guide-layout">
+        <aside class="guide-sidebar records">
+          <nav id="guide-categories" aria-label="图鉴分类"></nav>
+        </aside>
+        <section class="records guide-results" aria-labelledby="guide-list-title">
+          <div class="guide-mobile">
+            <label for="guide-category">图鉴分类</label>
+            <select id="guide-category"></select>
+          </div>
+          <div class="results-header">
+            <div>
+              <h2 id="guide-list-title">菜谱</h2>
+              <p id="guide-list-note">基础售价、技法需求和食材。</p>
+            </div>
+            <div class="filters guide-filters">
+              <label for="guide-search" class="sr-only">搜索当前分类</label>
+              <input id="guide-search" type="search" placeholder="搜索当前分类" disabled>
+              <label for="guide-rarity" class="sr-only">筛选火数</label>
+              <select id="guide-rarity" hidden disabled></select>
+            </div>
+          </div>
+          <div class="empty" id="guide-empty">
+            <strong id="guide-message" role="status"></strong>
+            <button class="button secondary guide-retry" id="guide-retry" type="button" hidden>重新加载</button>
+          </div>
+          <div class="table-scroll" id="guide-table-wrap" hidden>
+            <table aria-label="图鉴查询结果">
+              <thead><tr id="guide-columns"></tr></thead>
+              <tbody id="guide-rows"></tbody>
+            </table>
+          </div>
+          <div class="pagination" id="guide-pagination" hidden>
+            <span id="guide-summary" role="status"></span>
+            <div>
+              <button class="button secondary" id="guide-prev" type="button">上一页</button>
+              <button class="button secondary" id="guide-next" type="button">下一页</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+    <div id="amber-view" hidden>
+      <section class="intro" aria-labelledby="amber-title">
+        <div>
+          <h1 id="amber-title">厨师</h1>
+          <p>查看基础采集点、厨具和遗玉，导入账号后可编辑自己的厨师。</p>
+        </div>
+      </section>
+      <section class="records" aria-labelledby="amber-list-title">
+        <div class="results-header">
+          <div>
+            <h2 id="amber-list-title">厨师配置</h2>
+            <p id="amber-list-note"></p>
+          </div>
+          <div class="filters">
+            <label for="amber-scope" class="sr-only">厨师范围</label>
+            <select id="amber-scope">
+              <option value="all">全部厨师</option>
+              <option value="owned">我的厨师</option>
+            </select>
+            <label for="amber-search" class="sr-only">搜索厨师、厨具或遗玉</label>
+            <input id="amber-search" type="search" placeholder="搜索厨师、厨具或遗玉" disabled>
+            <label for="chef-sort" class="sr-only">厨师排序字段</label>
+            <select id="chef-sort" disabled></select>
+            <button class="button secondary" id="chef-sort-direction" type="button" disabled aria-label="切换排序方向">升序 ↑</button>
+          </div>
+        </div>
+        <div class="empty" id="amber-empty">
+          <strong id="amber-message" role="status"></strong>
+          <button class="button secondary guide-retry" id="amber-retry" type="button" hidden>重新加载</button>
+          <a class="amber-account-link" id="amber-account-link" href="#account" hidden>前往导入账号档案</a>
+        </div>
+        <div class="chef-disks" id="amber-rows"></div>
+        <div class="pagination" id="amber-pagination" hidden>
+          <span id="amber-summary" role="status"></span>
+          <div>
+            <button class="button secondary" id="amber-prev" type="button">上一页</button>
+            <button class="button secondary" id="amber-next" type="button">下一页</button>
+          </div>
+        </div>
+      </section>
+      <dialog class="amber-editor" id="amber-editor" aria-labelledby="amber-editor-title">
+        <form id="amber-editor-form">
+          <div class="amber-editor-head">
+            <div>
+              <h2 id="amber-editor-title">更换遗玉</h2>
+              <p id="amber-editor-note">改动用于当前网页的档案和配队。</p>
+            </div>
+            <button type="button" class="button secondary" id="amber-editor-cancel">取消</button>
+          </div>
+          <label for="amber-editor-search">搜索遗玉或套装</label>
+          <input id="amber-editor-search" type="search" placeholder="例如渔饭陨、采集大师">
+          <label for="amber-editor-options">可装备的遗玉</label>
+          <select id="amber-editor-options" size="7"></select>
+          <p id="amber-editor-preview" class="amber-editor-preview" aria-live="polite"></p>
+          <div class="amber-editor-actions">
+            <button class="button secondary" id="amber-editor-remove" type="button">卸下遗玉</button>
+            <button class="button primary" id="amber-editor-save" type="submit">保存更换</button>
+          </div>
+        </form>
+      </dialog>
+      <dialog class="amber-editor" id="chef-profile-editor" aria-labelledby="chef-profile-title">
+        <form id="chef-profile-form">
+          <div class="amber-editor-head">
+            <div>
+              <h2 id="chef-profile-title">编辑采集配置</h2>
+              <p>填写装备和技能生效前的基础采集点。</p>
+            </div>
+            <button type="button" class="button secondary" id="chef-profile-cancel">取消</button>
+          </div>
+          <div class="chef-profile-points" id="chef-profile-points"></div>
+          <div class="chef-profile-fields">
+            <label for="chef-profile-trained">修炼状态
+              <select id="chef-profile-trained"><option value="no">未修炼</option><option value="yes">已修炼</option></select>
+            </label>
+            <label for="chef-profile-level">心法盘等级 <select id="chef-profile-level"></select></label>
+          </div>
+          <div class="chef-equipment-fields">
+            <label for="chef-profile-equip-search">搜索厨具</label>
+            <input id="chef-profile-equip-search" type="search" placeholder="输入名称或编号">
+            <label for="chef-profile-equip">已装备厨具</label>
+            <select id="chef-profile-equip"></select>
+            <p id="chef-profile-equip-note" aria-live="polite"></p>
+          </div>
+          <div class="amber-editor-actions">
+            <button type="button" class="button secondary" id="chef-profile-reset">恢复图鉴点数</button>
+            <button type="submit" class="button primary">保存配置</button>
+          </div>
+        </form>
+      </dialog>
+    </div>
+    <div id="collection-view" hidden>
+      <section class="intro" aria-labelledby="collection-title">
+        <div>
+          <h1 id="collection-title">采集配队</h1>
+          <p>查询菜地、玉片和调料的采集队伍。</p>
+        </div>
+      </section>
+      <section class="records" aria-label="采集设置">
+        <form id="collection-form">
+          <fieldset class="collection-mode">
+            <legend class="sr-only">采集类型</legend>
+            <label><input type="radio" name="collection-mode" value="veg" checked><span>菜地采集</span></label>
+            <label><input type="radio" name="collection-mode" value="jade"><span>玉片采集</span></label>
+            <label><input type="radio" name="collection-mode" value="condiment"><span>调料采集</span></label>
+            <button id="collection-all-joint" class="button secondary" type="button" disabled>全区域联合计算</button>
+            <button id="collection-cancel" class="button secondary" type="button" hidden>停止计算</button>
+          </fieldset>
+          <p id="collection-all-status" class="collection-all-status" role="status" hidden></p>
+          <div class="collection-fields">
+            <label>采集区域<select id="collection-area"></select></label>
+            <label id="collection-item-label" hidden>目标调料<select id="collection-item"></select></label>
+            <label>本区人数<select id="collection-size"></select></label>
+            <label>本区档位<select id="collection-target"></select></label>
+            <label>厨师范围<select id="collection-source">
+              <option value="all">全图鉴</option>
+              <option value="owned">我的厨师</option>
+            </select></label>
+            <label>基修配置<select id="collection-training">
+              <option value="full">全基修</option><option value="mine">我的基修</option>
+            </select></label>
+            <label>厨具<select id="collection-gear">
+              <option value="preview">图鉴试配</option><option value="current">沿用档案厨具</option><option value="none">不计厨具</option>
+            </select></label>
+            <label>遗玉<select id="collection-jade-gear">
+              <option value="preview">图鉴试配（自动配套）</option><option value="current">沿用档案遗玉</option><option value="none">不计遗玉</option>
+            </select></label>
+          </div>
+          <fieldset class="collection-filters-panel">
+            <legend>配队排除名单</legend>
+            <div class="collection-filters-grid">
+              <details id="collection-exclusion" class="collection-exclusion">
+                <summary id="collection-excluded-label">排除厨师</summary>
+                <label>搜索厨师<input id="collection-excluded-search" type="search" placeholder="输入姓名或图鉴编号"></label>
+                <div id="collection-excluded-list" class="collection-excluded-list"></div>
+              </details>
+              <details class="collection-exclusion">
+                <summary id="collection-equip-excluded-label">排除厨具</summary>
+                <label>搜索厨具<input id="collection-equip-excluded-search" type="search" placeholder="输入名称或图鉴编号"></label>
+                <div id="collection-equip-excluded-list" class="collection-excluded-list"></div>
+              </details>
+            </div>
+            <div id="collection-excluded-chips" class="collection-chips"></div>
+            <div id="collection-equip-excluded-chips" class="collection-chips"></div>
+            <div class="collection-bulk-exclusions">
+              <div class="collection-gift-controls">
+              <details id="collection-gift-details">
+                <summary id="collection-gift-label">限时礼包厨师名单</summary>
+                <ul id="collection-gift-list" class="collection-gift-list"></ul>
+              </details>
+              <button id="collection-gift-exclude" class="button secondary" type="button" disabled>一键排除限时礼包厨师</button>
+              </div>
+              <div class="collection-gift-controls">
+                <details><summary id="collection-gain-label">采集加成厨师名单</summary><ul id="collection-gain-list" class="collection-gift-list"></ul></details>
+                <button id="collection-gain-exclude" class="button secondary" type="button" disabled>一键排除采集加成厨师</button>
+              </div>
+              <div class="collection-gift-controls">
+                <details><summary id="collection-paid-label">仅限时礼包厨师名单</summary><ul id="collection-paid-list" class="collection-gift-list"></ul></details>
+                <button id="collection-paid-exclude" class="button secondary" type="button" disabled>一键排除仅限时礼包厨师</button>
+              </div>
+            </div>
+          </fieldset>
+          <details class="collection-config">
+            <summary id="collection-config-title">菜地区配置</summary>
+            <div class="collection-config-fields">
+              <div id="collection-default-equip-field" class="collection-default-equip">
+                <label>搜索厨具<input id="collection-default-equip-search" type="search" placeholder="输入名称或编号"></label>
+                <label>默认厨具<select id="collection-default-equip"><option value="0">自动选配</option></select></label>
+              </div>
+              <fieldset id="collection-unique-equipment" class="collection-unique-equipment">
+                <legend>唯一厨具</legend>
+                <button id="collection-unique-none" type="button" class="button secondary" aria-pressed="false">不启用</button>
+                <label><input type="checkbox" value="841" checked> 贵妃渔捞</label>
+                <label><input type="checkbox" value="1088" checked> 百眼菜刀</label>
+              </fieldset>
+              <label id="collection-equip150-label" hidden><input type="checkbox" id="collection-equip150"> 默认使用 150 口味技法厨具</label>
+              <label>联合搜索<select id="collection-search-budget">
+                <option value="0">精确搜索（直至证明最优）</option>
+                <option value="8500">限时搜索（标准）</option>
+                <option value="28000">限时搜索（深入）</option>
+              </select></label>
+            </div>
+            <p id="collection-config-note">勾选的唯一厨具可以参与计算，各限一件。档案配装用默认厨具补空位。锁定配装保留。</p>
+          </details>
+          <details class="collection-config collection-area-setup">
+            <summary>区域布阵</summary>
+            <div class="collection-area-bulk">
+              <label>统一人数 <select id="collection-bulk-size"></select></label>
+              <label>统一采集点 <select id="collection-bulk-target"></select></label>
+              <button id="collection-bulk-apply" class="button secondary" type="button">应用到全部</button>
+            </div>
+            <div id="collection-area-setup-list" class="collection-area-setup-list"></div>
+            <p id="collection-setup-note">各区域可单独设置人数和档位。已锁定的队伍沿用现有配置。</p>
+          </details>
+          <div class="collection-actions">
+            <div>
+              <div class="collection-harvest-options">
+                <label><input id="collection-season" type="checkbox"> 季节循环（28 天平均）</label>
+                <label><input id="collection-monthly" type="checkbox"> 月卡加成 +10%</label>
+                <button id="collection-food-guide-link" class="guide-name" type="button" aria-controls="collection-food-guide">查食材产量</button>
+              </div>
+              <p id="collection-input-note"></p>
+            </div>
+            <div class="collection-buttons">
+              <button id="collection-run" class="button primary" type="submit" disabled>查询单区队伍</button>
+            </div>
+          </div>
+          <fieldset class="collection-joint">
+            <legend>区域联合计算</legend>
+            <div class="collection-joint-actions">
+              <label><input id="collection-use-priorities" type="checkbox" aria-controls="collection-priority-panel"> 按区域优先级计算</label>
+              <button id="collection-joint" class="button secondary" type="submit" disabled>八区联合计算</button>
+            </div>
+            <div id="collection-priority-panel" hidden>
+              <div id="collection-area-priorities" class="collection-priorities"></div>
+              <p>1 最优先。相同优先级一起优化，已锁定的队伍和厨师继续保留。</p>
+            </div>
+          </fieldset>
+        </form>
+      </section>
+
+      <section class="records collection-board" aria-labelledby="collection-board-title">
+        <div class="results-header">
+          <div>
+            <h2 id="collection-board-title">八区队伍</h2>
+            <p id="collection-board-status" role="status"></p>
+          </div>
+          <div class="collection-plan-actions">
+            <select id="collection-saved-plan" aria-label="已保存方案" disabled><option value="">选择已保存方案</option></select>
+            <button id="collection-plan-load" class="button secondary" type="button" disabled>加载方案</button>
+            <button id="collection-plan-save" class="button secondary" type="button" disabled>保存新方案</button>
+            <button id="collection-plan-rename" class="button secondary" type="button" disabled>重命名</button>
+            <button id="collection-plan-replace" class="button secondary" type="button" disabled>覆盖</button>
+            <button id="collection-plan-delete" class="button secondary" type="button" disabled>删除</button>
+            <button id="collection-plan-export" class="button secondary" type="button" disabled>导出 JSON</button>
+            <button id="collection-plan-export-image" class="button secondary" type="button" disabled>导出图片</button>
+            <button id="collection-plan-import" class="button secondary" type="button" disabled>导入方案</button>
+            <input type="file" id="collection-plan-file" accept=".json,application/json" hidden>
+          </div>
+        </div>
+        <p id="collection-plan-status" class="collection-plan-status" role="status" hidden></p>
+        <div class="collection-zones" id="collection-zones"></div>
+        <dialog class="amber-editor" id="collection-image-dialog" aria-labelledby="collection-image-title">
+          <form id="collection-image-form">
+            <div class="amber-editor-head">
+              <h2 id="collection-image-title">导出采集图片</h2>
+              <button id="collection-image-close" class="button secondary" type="button">关闭</button>
+            </div>
+            <fieldset class="collection-image-modes">
+              <legend>选择导出范围</legend>
+              <label><input type="checkbox" name="mode" value="veg"> 菜地</label>
+              <label><input type="checkbox" name="mode" value="jade"> 玉片</label>
+              <label><input type="checkbox" name="mode" value="condiment"> 调料</label>
+            </fieldset>
+            <p id="collection-image-status" role="status" hidden></p>
+            <button class="button secondary" type="submit">导出 PNG</button>
+          </form>
+        </dialog>
+        <dialog class="amber-editor" id="collection-member-gear-dialog" aria-labelledby="collection-member-gear-title">
+          <form method="dialog">
+            <div class="amber-editor-head">
+              <h2 id="collection-member-gear-title"></h2>
+              <button class="button secondary">关闭</button>
+            </div>
+            <p id="collection-member-gear-detail"></p>
+          </form>
+        </dialog>
+      </section>
+
+      <section class="records collection-results" aria-labelledby="collection-result-title">
+        <div class="results-header">
+          <div>
+            <h2 id="collection-result-title">推荐队伍</h2>
+            <p id="collection-status" role="status" tabindex="-1"></p>
+          </div>
+        </div>
+        <div id="collection-result">
+          <div class="collection-metrics" id="collection-metrics" hidden></div>
+          <div class="collection-metrics collection-yield-metrics" id="collection-yield-metrics" hidden></div>
+          <details class="collection-breakdown" id="collection-veg-output" open hidden>
+            <summary>食材产出估算</summary>
+            <div class="table-scroll">
+              <table class="collection-harvest-table" aria-label="食材产出估算">
+                <thead><tr><th scope="col">食材</th><th scope="col">单次范围</th><th scope="col">单次平均</th><th scope="col">每小时</th><th scope="col">每天</th><th scope="col">每轮（35 天）</th></tr></thead>
+                <tbody id="collection-veg-rows"></tbody>
+              </table>
+            </div>
+          </details>
+          <div class="table-scroll">
+            <table class="collection-team-table" aria-label="队员与采集贡献">
+              <thead><tr>
+                <th scope="col">厨师</th><th scope="col">点数</th><th scope="col">厨具</th>
+                <th scope="col">遗玉及盘级</th><th scope="col">增产明细</th><th scope="col">期望加成</th>
+              </tr></thead>
+              <tbody id="collection-rows"></tbody>
+              <tfoot id="collection-bonus-footer" hidden><tr><th scope="row" colspan="5">期望采集加成</th><td id="collection-total-bonus"></td></tr></tfoot>
+            </table>
+          </div>
+          <details class="collection-breakdown" id="collection-bonus-details" open hidden>
+            <summary>采集加成与时产明细</summary>
+            <div id="collection-breakdown"></div>
+          </details>
+        </div>
+        <button class="button secondary guide-retry" id="collection-retry" type="button" hidden>重新加载</button>
+        <p class="collection-source" id="collection-method"></p>
+      </section>
+      <details class="records jade-base-table" id="collection-food-guide">
+        <summary>食材产量图鉴</summary>
+        <div class="food-guide-content">
+          <div class="food-guide-controls">
+            <label>采集地点 <select id="food-guide-area"></select></label>
+            <label>采集点 <input id="food-guide-points" type="number" min="0" step="1" placeholder="不限"></label>
+            <label><input id="food-guide-season" type="checkbox"> 季节循环（28 天平均）</label>
+            <label><input id="food-guide-monthly" type="checkbox"> 月卡加成</label>
+          </div>
+          <p id="food-guide-status" role="status"></p>
+          <div id="food-guide-chart" aria-hidden="true" class="food-guide-chart"></div>
+          <div class="table-scroll" id="food-guide-table" hidden>
+            <table aria-label="各食材产量范围和时产">
+              <thead><tr id="food-guide-columns"></tr></thead>
+              <tbody id="food-guide-rows"></tbody>
+            </table>
+          </div>
+        </div>
+      </details>
+      <details class="records jade-base-table" id="jade-base-table">
+        <summary>玉片无加成产量表</summary>
+        <p>按你提供的基准数据。各人数列为每小时平均玉片数。</p>
+        <div class="table-scroll">
+          <table aria-label="玉片无加成产量">
+            <thead><tr>
+              <th scope="col">点数</th><th scope="col">最少</th><th scope="col">最多</th><th scope="col">平均</th>
+              <th scope="col">1 采 · 2h</th><th scope="col">2 采 · 4h</th><th scope="col">3 采 · 6h</th>
+              <th scope="col">4 采 · 8h</th><th scope="col">5 采 · 10h</th>
+            </tr></thead>
+            <tbody id="jade-base-rows"></tbody>
+          </table>
+        </div>
+      </details>
+      <dialog class="amber-editor collection-editor" id="collection-editor" aria-labelledby="collection-editor-title">
+        <div class="amber-editor-head">
+          <div>
+            <h2 id="collection-editor-title"></h2>
+            <p id="collection-editor-note">更换后实时更新本次队伍。</p>
+          </div>
+          <button type="button" class="button secondary" id="collection-editor-done">完成</button>
+        </div>
+        <div class="collection-editor-search">
+          <label for="collection-editor-search" id="collection-editor-search-label">筛选装备</label>
+          <input id="collection-editor-search" type="search">
+        </div>
+        <div id="collection-editor-fields"></div>
+        <p class="collection-editor-live" id="collection-editor-live" role="status"></p>
+      </dialog>
+    </div>
+    <footer>图鉴数据来自 <a href="https://h5.baochaojianghu.com/" target="_blank" rel="noreferrer">白菜菊花</a></footer>
+  </main>
+</body>
+</html>
