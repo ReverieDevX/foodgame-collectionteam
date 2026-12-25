@@ -9,6 +9,7 @@
   <script src="./archive-records.js" defer></script>
   <script src="./app.js" defer></script>
   <script src="./guide.js" defer></script>
+  <script src="./collection-harvest-data.js" defer></script>
   <script src="./collection-yield.js" defer></script>
   <script src="./collection-model.js" defer></script>
   <script src="./collection-loadouts.js" defer></script>
@@ -292,10 +293,23 @@
             <label><input type="radio" name="collection-mode" value="veg" checked><span>菜地采集</span></label>
             <label><input type="radio" name="collection-mode" value="jade"><span>玉片采集</span></label>
             <label><input type="radio" name="collection-mode" value="condiment"><span>调料采集</span></label>
-            <button id="collection-all-joint" class="button secondary" type="button" disabled>全区域联合计算</button>
+            <div class="collection-all-actions">
+              <label>类型优先级
+                <select id="collection-mode-priority" aria-label="全区域联合计算类型优先级">
+                  <option value="veg,jade,condiment">菜地 ＞ 玉片 ＞ 调料</option>
+                  <option value="veg,condiment,jade">菜地 ＞ 调料 ＞ 玉片</option>
+                  <option value="jade,veg,condiment">玉片 ＞ 菜地 ＞ 调料</option>
+                  <option value="jade,condiment,veg">玉片 ＞ 调料 ＞ 菜地</option>
+                  <option value="condiment,veg,jade">调料 ＞ 菜地 ＞ 玉片</option>
+                  <option value="condiment,jade,veg">调料 ＞ 玉片 ＞ 菜地</option>
+                </select>
+              </label>
+              <button id="collection-all-joint" class="button secondary" type="button" disabled>全区域联合计算</button>
+            </div>
             <button id="collection-cancel" class="button secondary" type="button" hidden>停止计算</button>
           </fieldset>
           <p id="collection-all-status" class="collection-all-status" role="status" hidden></p>
+          <div id="collection-all-results" class="collection-all-results" role="group" aria-label="查看全区域计算结果" hidden></div>
           <div class="collection-fields">
             <label>采集区域<select id="collection-area"></select></label>
             <label id="collection-item-label" hidden>目标调料<select id="collection-item"></select></label>
@@ -309,7 +323,7 @@
               <option value="full">全基修</option><option value="mine">我的基修</option>
             </select></label>
             <label>厨具<select id="collection-gear">
-              <option value="preview">图鉴试配</option><option value="current">沿用档案厨具</option><option value="none">不计厨具</option>
+              <option value="preview">图鉴试配</option><option value="current">沿用档案厨具</option><option value="none">不计厨具</option><option value="regional">按区域选配</option>
             </select></label>
             <label>遗玉<select id="collection-jade-gear">
               <option value="preview">图鉴试配（自动配套）</option><option value="current">沿用档案遗玉</option><option value="none">不计遗玉</option>
@@ -322,6 +336,26 @@
                 <summary id="collection-excluded-label">排除厨师</summary>
                 <label>搜索厨师<input id="collection-excluded-search" type="search" placeholder="输入姓名或图鉴编号"></label>
                 <div id="collection-excluded-list" class="collection-excluded-list"></div>
+                <details class="collection-special-exclusions">
+                  <summary>批量排除</summary>
+                  <div class="collection-bulk-exclusions">
+                    <div class="collection-gift-controls">
+                      <details id="collection-gift-details">
+                        <summary id="collection-gift-label">限时礼包厨师名单</summary>
+                        <ul id="collection-gift-list" class="collection-gift-list"></ul>
+                      </details>
+                      <button id="collection-gift-exclude" class="button secondary" type="button" disabled>一键排除限时礼包厨师</button>
+                    </div>
+                    <div class="collection-gift-controls">
+                      <details><summary id="collection-gain-label">采集加成厨师名单</summary><ul id="collection-gain-list" class="collection-gift-list"></ul></details>
+                      <button id="collection-gain-exclude" class="button secondary" type="button" disabled>一键排除采集加成厨师</button>
+                    </div>
+                    <div class="collection-gift-controls">
+                      <details><summary id="collection-paid-label">仅限时礼包厨师名单</summary><ul id="collection-paid-list" class="collection-gift-list"></ul></details>
+                      <button id="collection-paid-exclude" class="button secondary" type="button" disabled>一键排除仅限时礼包厨师</button>
+                    </div>
+                  </div>
+                </details>
               </details>
               <details class="collection-exclusion">
                 <summary id="collection-equip-excluded-label">排除厨具</summary>
@@ -331,45 +365,44 @@
             </div>
             <div id="collection-excluded-chips" class="collection-chips"></div>
             <div id="collection-equip-excluded-chips" class="collection-chips"></div>
-            <div class="collection-bulk-exclusions">
-              <div class="collection-gift-controls">
-              <details id="collection-gift-details">
-                <summary id="collection-gift-label">限时礼包厨师名单</summary>
-                <ul id="collection-gift-list" class="collection-gift-list"></ul>
-              </details>
-              <button id="collection-gift-exclude" class="button secondary" type="button" disabled>一键排除限时礼包厨师</button>
-              </div>
-              <div class="collection-gift-controls">
-                <details><summary id="collection-gain-label">采集加成厨师名单</summary><ul id="collection-gain-list" class="collection-gift-list"></ul></details>
-                <button id="collection-gain-exclude" class="button secondary" type="button" disabled>一键排除采集加成厨师</button>
-              </div>
-              <div class="collection-gift-controls">
-                <details><summary id="collection-paid-label">仅限时礼包厨师名单</summary><ul id="collection-paid-list" class="collection-gift-list"></ul></details>
-                <button id="collection-paid-exclude" class="button secondary" type="button" disabled>一键排除仅限时礼包厨师</button>
-              </div>
-            </div>
+            <details class="collection-exclusion collection-lab"><summary>排除已在实验室的厨师</summary>
+              <label class="collection-lab-toggle"><input id="collection-lab-active" type="checkbox"> 启用实验室排除</label>
+              <div id="collection-lab-teams" hidden></div><datalist id="collection-lab-chefs"></datalist>
+            </details>
           </fieldset>
           <details class="collection-config">
             <summary id="collection-config-title">菜地区配置</summary>
             <div class="collection-config-fields">
-              <div id="collection-default-equip-field" class="collection-default-equip">
-                <label>搜索厨具<input id="collection-default-equip-search" type="search" placeholder="输入名称或编号"></label>
-                <label>默认厨具<select id="collection-default-equip"><option value="0">自动选配</option></select></label>
-              </div>
+              <details class="collection-equip-picker" id="collection-default-equip-picker">
+                <summary>默认厨具 <span>自动选配</span></summary>
+                <div class="collection-equip-popup">
+                  <input id="collection-default-equip-search" type="search" aria-label="搜索默认厨具" placeholder="输入厨具名称或编号">
+                  <select id="collection-default-equip" size="6" aria-label="默认厨具"></select>
+                </div>
+              </details>
+              <details class="collection-equip-picker" id="collection-fill-equip-picker">
+                <summary>一键补配 <span>不启用</span></summary>
+                <div class="collection-equip-popup">
+                  <input id="collection-fill-equip-search" type="search" aria-label="搜索一键补配" placeholder="输入厨具名称或编号">
+                  <select id="collection-fill-equip" size="6" aria-label="一键补配"></select>
+                </div>
+              </details>
               <fieldset id="collection-unique-equipment" class="collection-unique-equipment">
                 <legend>唯一厨具</legend>
-                <button id="collection-unique-none" type="button" class="button secondary" aria-pressed="false">不启用</button>
+                <button id="collection-unique-none" type="button" class="button secondary" aria-pressed="false"><span>不启用</span></button>
                 <label><input type="checkbox" value="841" checked> 贵妃渔捞</label>
                 <label><input type="checkbox" value="1088" checked> 百眼菜刀</label>
               </fieldset>
               <label id="collection-equip150-label" hidden><input type="checkbox" id="collection-equip150"> 默认使用 150 口味技法厨具</label>
-              <label>联合搜索<select id="collection-search-budget">
-                <option value="0">精确搜索（直至证明最优）</option>
-                <option value="8500">限时搜索（标准）</option>
-                <option value="28000">限时搜索（深入）</option>
+              <label>联合计算强度<select id="collection-search-budget">
+                <option value="1000">轻度 · 1,000 节点</option>
+                <option value="5000">中度 · 5,000 节点</option>
+                <option value="20000">深度 · 20,000 节点</option>
+                <option value="0">最优</option>
               </select></label>
             </div>
-            <p id="collection-config-note">勾选的唯一厨具可以参与计算，各限一件。档案配装用默认厨具补空位。锁定配装保留。</p>
+            <p id="collection-config-note">默认厨具用于统一配装。一键补配优先保留档案中有采集增产效果的厨具，配给其余厨师。两个配置同时设置时，以默认厨具为准。</p>
+            <div id="collection-regional-equipment" hidden></div>
           </details>
           <details class="collection-config collection-area-setup">
             <summary>区域布阵</summary>
@@ -384,8 +417,10 @@
           <div class="collection-actions">
             <div>
               <div class="collection-harvest-options">
+                <label>菜园地点等级 <select id="collection-harvest-level"><option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option></select></label>
+                <label hidden>调料入池 <select id="collection-condiment-pool"><option value="highest">最高档</option><option value="cumulative">累加档</option></select></label>
                 <label><input id="collection-season" type="checkbox"> 季节循环（28 天平均）</label>
-                <label><input id="collection-monthly" type="checkbox"> 月卡加成 +10%</label>
+                <label><input id="collection-monthly" type="checkbox"> 月卡 ×1.1</label>
                 <button id="collection-food-guide-link" class="guide-name" type="button" aria-controls="collection-food-guide">查食材产量</button>
               </div>
               <p id="collection-input-note"></p>
@@ -397,12 +432,13 @@
           <fieldset class="collection-joint">
             <legend>区域联合计算</legend>
             <div class="collection-joint-actions">
-              <label><input id="collection-use-priorities" type="checkbox" aria-controls="collection-priority-panel"> 按区域优先级计算</label>
+              <label><input id="collection-use-priorities" type="checkbox" aria-controls="collection-priority-panel"> 自定义区域优先级</label>
               <button id="collection-joint" class="button secondary" type="submit" disabled>八区联合计算</button>
             </div>
+            <p id="collection-priority-order"></p>
             <div id="collection-priority-panel" hidden>
               <div id="collection-area-priorities" class="collection-priorities"></div>
-              <p>1 最优先。相同优先级一起优化，已锁定的队伍和厨师继续保留。</p>
+              <p>1 最优先。相同优先级的区域一起优化。</p>
             </div>
           </fieldset>
         </form>
@@ -411,7 +447,7 @@
       <section class="records collection-board" aria-labelledby="collection-board-title">
         <div class="results-header">
           <div>
-            <h2 id="collection-board-title">八区队伍</h2>
+          <h2 id="collection-board-title" tabindex="-1">八区队伍</h2>
             <p id="collection-board-status" role="status"></p>
           </div>
           <div class="collection-plan-actions">
@@ -475,6 +511,16 @@
               </table>
             </div>
           </details>
+          <details class="collection-breakdown" id="collection-condiment-output" open hidden>
+            <summary>调料掉落期望</summary>
+            <p id="collection-condiment-note"></p>
+            <div class="table-scroll">
+              <table class="collection-harvest-table" aria-label="调料掉落期望">
+                <thead><tr><th scope="col">调料</th><th scope="col">品质</th><th scope="col">入池权重</th><th scope="col">单抽概率</th><th scope="col">满仓期望</th><th scope="col">每小时</th></tr></thead>
+                <tbody id="collection-condiment-rows"></tbody>
+              </table>
+            </div>
+          </details>
           <div class="table-scroll">
             <table class="collection-team-table" aria-label="队员与采集贡献">
               <thead><tr>
@@ -514,13 +560,11 @@
       </details>
       <details class="records jade-base-table" id="jade-base-table">
         <summary>玉片无加成产量表</summary>
-        <p>按你提供的基准数据。各人数列为每小时平均玉片数。</p>
+        <p>测试服 1.24 六处玉片区共用这组间隔和 22 小时满仓时间。档间按低档试算。</p>
         <div class="table-scroll">
           <table aria-label="玉片无加成产量">
             <thead><tr>
-              <th scope="col">点数</th><th scope="col">最少</th><th scope="col">最多</th><th scope="col">平均</th>
-              <th scope="col">1 采 · 2h</th><th scope="col">2 采 · 4h</th><th scope="col">3 采 · 6h</th>
-              <th scope="col">4 采 · 8h</th><th scope="col">5 采 · 10h</th>
+              <th scope="col">点数</th><th scope="col">每片耗时</th><th scope="col">满仓片数</th><th scope="col">理论片/小时</th><th scope="col">满仓折算片/小时</th>
             </tr></thead>
             <tbody id="jade-base-rows"></tbody>
           </table>
@@ -542,7 +586,7 @@
         <p class="collection-editor-live" id="collection-editor-live" role="status"></p>
       </dialog>
     </div>
-    <footer>图鉴数据来自 <a href="https://h5.baochaojianghu.com/" target="_blank" rel="noreferrer">白菜菊花</a></footer>
+    <footer>制作人 <strong>山家清供</strong> · 图鉴数据来自 <a href="https://h5.baochaojianghu.com/" target="_blank" rel="noreferrer">白菜菊花</a></footer>
   </main>
 </body>
 </html>

@@ -58,19 +58,22 @@ function replacementChefs(index) {
     if (result !== other && result.batch && other.batch === result.batch) reserveCollectionTeam(occupied, other.loadouts);
   }
   occupied.excluded.add(result.loadouts[index].chef.chefId);
-  const job = result.summary.activeJob;
+  const job = result.job.mode === "condiment" ? result.job : result.summary.activeJob;
   const people = result.loadouts.length;
   const fixedPoints = others.reduce((sum, entry) => sum + entry.points + people * entry.teamAura, 0);
   const candidateRate = collectionCandidateRate(job, people, others);
-  const liveGear = collectGear.value === "current";
+  const stockLimits = remainingCollectionEquipment(result, [result.loadouts[index]]);
+  const liveGear = !stockLimits && collectGear.value === "current";
   const source = liveGear ? "owned" : result.source === "owned" && !collectionHasOwnedChefs() ? "all" : result.source;
   const gear = liveGear ? "current" : source === "all" && result.gear === "current" ? "preview" : result.gear;
   const candidates = collectionCandidates(collectionCatalog, job, source, gear, currentArchive, {
     ...result.settings, ...(liveGear ? collectionSettings[job.mode] : {}), excludedEquips, allowUnmatched: true,
+    ...(stockLimits ? { stockLimits, ...(job.mode === "veg" ? { regionalIds: regionalEquipmentIds(job, regionalEquipment) } : {}) } : {}),
   });
   const compare = (left, right) => Number(right.entry.eligible) - Number(left.entry.eligible)
     || Math.min(right.points, job.target) - Math.min(left.points, job.target)
-    || right.rate - left.rate || right.points - left.points;
+    || right.rate - left.rate || collectionAffinity(right.entry, job) - collectionAffinity(left.entry, job)
+    || (job.mode === "condiment" && left.points >= job.target && right.points >= job.target ? left.points - right.points : right.points - left.points);
   return candidates.filter((group) => !occupied.excluded.has(group[0].chef.chefId))
     .flatMap((group) => {
       const options = group.filter((entry) => !(occupied.uniqueUsed & uniqueCollectionEquip(entry))).map((entry) => {
@@ -88,6 +91,14 @@ function renderCollectionEditorFields() {
   const entry = collectionResult.loadouts[index];
   const terms = normalizedText(collectEditorSearch.value).trim().split(/\s+/).filter(Boolean);
   collectEditorFields.replaceChildren();
+  if (type === "jade" && !entry.trained) {
+    const link = document.createElement("a");
+    link.href = "#chefs";
+    link.textContent = "前往厨师档案";
+    link.addEventListener("click", () => collectEditor.close());
+    collectEditorFields.append(link);
+    return;
+  }
   if (type === "chef") {
     const candidates = collectionEdit.candidates.filter(({ entry }) => {
       const text = normalizedText(`${entry.chef.name} ${entry.chef.chefId} ${entry.chef.galleryId ?? ""}`);
@@ -115,19 +126,23 @@ function renderCollectionEditorFields() {
         for (const item of result.loadouts) reserved |= uniqueCollectionEquip(item);
       }
     }
+    const stock = remainingCollectionEquipment(collectionResult, [entry]);
     const blocked = (id) => (reserved & collectionEquipBit(id))
-      || (holderFor(id) && collectionChefLocked(collectionResult, holderFor(id)));
+      || (holderFor(id) && collectionChefLocked(collectionResult, holderFor(id)))
+      || (id && stock && (stock.get(id) || 0) + Number(Boolean(holderFor(id))) <= 0);
     const equipment = [...collectionCatalog.equips.values()].filter((equip) => equip === entry.equip || !excludedEquips.has(equip.equipId));
     const options = collectionAssetOptions(equipment, entry.equip?.equipId, "equipId", terms, (equip) => {
       const holder = holderFor(equip.equipId);
-      return equip.name + (blocked(equip.equipId) ? "（已被锁定或占用）" : holder ? `（从${holder.chef.name}移来）` : "");
+      return equip.name + (blocked(equip.equipId) ? "（库存不足或已占用）" : holder ? `（从${holder.chef.name}移来）` : "");
     });
     for (const option of options) if (blocked(Number(option.value))) option.disabled = true;
     addCollectionEditorField("厨具", "equip", options, entry.equip?.equipId ?? 0, (id) => {
       if (excludedEquips.has(id) || blocked(id)) return;
       const holder = holderFor(id);
+      const equip = collectionCatalog.equips.get(id) || null;
+      if (!canEditCollectionPoints(entry, { equip }) || (holder && !canEditCollectionPoints(holder, { equip: null }))) return;
       if (holder) holder.equip = null;
-      entry.equip = collectionCatalog.equips.get(id) || null;
+      entry.equip = equip;
       updateCollectionLoadout();
     });
     return;
@@ -136,6 +151,7 @@ function renderCollectionEditorFields() {
   const disk = collectionCatalog.disks.get(recordId(entry.chef.disk));
   const levels = Array.from({ length: Math.max(disk.maxLevel, entry.level) }, (_, offset) => new Option(`${offset + 1} 级`, String(offset + 1)));
   addCollectionEditorField("心法盘等级", "level", levels, entry.level, (level) => {
+    if (!canEditCollectionPoints(entry, { level })) return;
     entry.level = level;
     updateCollectionLoadout();
   });
@@ -147,10 +163,22 @@ function renderCollectionEditorFields() {
       return `${jade.name} · ${diskColors[jade.type]}${suit ? " · " + suit.name : ""}`;
     });
     addCollectionEditorField(`第 ${slot + 1} 孔 · ${color ? diskColors[color] + "孔" : "万能孔"}`, `slot-${slot}`, options, current ?? 0, (id) => {
-      entry.ambers[slot] = collectionCatalog.ambers.get(id);
+      const ambers = [...entry.ambers];
+      ambers[slot] = collectionCatalog.ambers.get(id);
+      if (!canEditCollectionPoints(entry, { ambers })) return;
+      entry.ambers = ambers;
       updateCollectionLoadout();
     });
   });
+}
+
+function canEditCollectionPoints(entry, changes) {
+  const job = collectionResult.job;
+  const evaluate = (loadout) => collectionMetric(collectionCatalog, entry.chef, loadout, job).hasRequiredPoints;
+  if (evaluate({ ...entry, ...changes }) || !evaluate(entry)) return true;
+  renderCollectionEditorFields();
+  byId("collection-editor-live").textContent = `${entry.chef.name}调整后会缺少本区采集点，已保留原配装。`;
+  return false;
 }
 
 function collectionEditorSummary() {
@@ -178,29 +206,31 @@ function collectionEditButton(result, index, type, compact = false) {
   button.className = compact ? "collection-chef-pin" : "guide-name collection-result-edit";
   button.setAttribute("aria-label", `${chef.name}${fullLabel}`);
   const untrained = type === "jade" && !result.loadouts[index].trained;
-  button.disabled = collectionBusy || untrained;
+  button.disabled = collectionBusy;
   if (untrained) button.title = "该厨师尚未修炼，心法盘未解锁";
   return button;
 }
 
 function openCollectionEditor(index, type, triggerId) {
   collectionEdit = { index, type, triggerId };
-  const chef = collectionResult.loadouts[index].chef;
+  const { chef, trained } = collectionResult.loadouts[index];
   if (type === "chef") collectionEdit.candidates = replacementChefs(index);
-  if (type === "jade") collectionEdit.jades = collectionJadesByRelevance(collectionResult.job);
+  if (type === "jade" && trained) collectionEdit.jades = collectionJadesByRelevance(collectionResult.job);
   const title = { chef: "更换厨师", equip: "厨具", jade: "遗玉及盘级" };
   byId("collection-editor-title").textContent = `${chef.name} · ${title[type]}`;
   byId("collection-editor-note").textContent = type === "equip"
     ? "更换后队伍会立即重算。唯一厨具可从未锁定的队友转给当前厨师。"
     : type === "chef" ? "换人会沿用本次查询的厨师范围和配装方式，并立即计算整队。"
-      : `适合${collectionResult.job.area}的遗玉排在前面。为万能孔装玉时按已突破计算。`;
+      : trained ? `适合${collectionResult.job.area}的遗玉排在前面。为万能孔装玉时按已突破计算。`
+        : "当前档案将这位厨师标记为未修炼。请在厨师档案确认修炼状态，再调整遗玉和盘级。";
   collectEditorSearch.value = "";
+  collectEditorSearch.disabled = type === "jade" && !trained;
   byId("collection-editor-search-label").textContent = { chef: "搜索厨师", equip: "搜索厨具", jade: "搜索遗玉" }[type];
   collectEditorSearch.placeholder = { chef: "输入厨师姓名或编号", equip: "输入厨具名称、编号或效果", jade: "输入遗玉名称、套装或效果" }[type];
   renderCollectionEditorFields();
   collectionEditorSummary();
   collectEditor.showModal();
-  collectEditorSearch.focus();
+  (collectEditorSearch.disabled ? collectEditorFields.querySelector("a") : collectEditorSearch)?.focus();
 }
 
 function refreshCollectionEditor() {

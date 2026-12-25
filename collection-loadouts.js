@@ -13,12 +13,21 @@ function collectionArchiveEquipment(catalog, record, config) {
 function preferredCollectionEquipment(catalog, job, config) {
   const defaultEquip = allowedCollectionEquipment(config.defaultEquip, config) && catalog.equips.get(config.defaultEquip);
   if (defaultEquip) return { defaultEquip };
+  const fillEquip = job.mode === "veg" && allowedCollectionEquipment(config.fillEquip, config) && catalog.equips.get(config.fillEquip);
+  if (fillEquip) return { fillEquip };
   const flavor = job.mode === "condiment" && job.keys.length === 1 ? job.keys[0] : null;
   const flavorEquip = config.equip150 && flavor ? [...catalog.equips.values()].find((equip) => allowedCollectionEquipment(equip.equipId, config) && skillEntries(catalog, equip.skill).some((effect) =>
     collectionStatFields[effect.type] === flavor && effect.condition === "Self" && effect.cal === "Abs"
     && effect.value >= 150 && !effect.conditionType && !effect.tag
   )) : null;
   return { flavorEquip };
+}
+
+function configuredCollectionEquipment(catalog, preferred, current) {
+  if (!preferred.fillEquip) return preferred.defaultEquip || null;
+  const hasYield = skillEntries(catalog, current?.skill).some(({ type, value }) =>
+    value > 0 && (type === "Material_Gain" || Object.values(gatheringMaterialEffects).includes(type)));
+  return hasYield ? current : preferred.fillEquip;
 }
 
 function trialEquipmentChoices(catalog, job, preferred, config) {
@@ -159,8 +168,9 @@ function collectionChefOptions(catalog, chef, loadouts, trained, job, allowUnmat
     && a.suits.length >= b.suits.length && (job.mode === "condiment" ? a.score >= b.score : a.material >= b.material);
   for (const loadout of loadouts) {
     const entry = collectionMetric(catalog, chef, { ...loadout, trained }, job);
-    if (!entry.eligible && !allowUnmatched) continue;
-    const key = [entry.eligible, uniqueCollectionEquip(entry), entry.timeReduction > 0, job.mode === "condiment" ? "" : collectionCriticalKey(entry)].join("|");
+    if (!entry.hasRequiredPoints || (!entry.eligible && !allowUnmatched)) continue;
+    const key = [entry.eligible, uniqueCollectionEquip(entry), entry.timeReduction > 0, job.mode === "condiment" ? "" : collectionCriticalKey(entry),
+      job.stockAware ? entry.equip?.equipId : 0].join("|");
     const frontier = fronts.get(key) || [];
     if (frontier.some((other) => dominates(other, entry))) continue;
     fronts.set(key, [...frontier.filter((other) => !dominates(entry, other)), entry]);
@@ -169,20 +179,26 @@ function collectionChefOptions(catalog, chef, loadouts, trained, job, allowUnmat
 }
 
 function collectionCandidates(catalog, job, source, gear, archive, config = {}) {
+  const stockAware = Boolean(config.stockLimits);
+  if (stockAware) job = { ...job, stockAware };
   const records = new Map(archiveRecords(archive?.chefs));
   const pinned = new Map((config.pins || []).map((entry) => [entry.chef.chefId, entry]));
-  const preferred = gear === "none" ? {} : preferredCollectionEquipment(catalog, job, config);
+  const preferred = stockAware || gear === "none" ? {} : preferredCollectionEquipment(catalog, job, config);
   const jadeGear = config.jadeGear || gear;
-  const trialEquips = gear === "preview" ? trialEquipmentChoices(catalog, job, preferred, config) : null;
-  const dualTrial = Boolean(trialEquips && jadeGear === "preview");
-  const trial = jadeGear === "preview" ? trialTemplates(catalog, job, trialEquips || [null]) : null;
+  const stockChoices = stockAware ? [null, ...(config.regionalIds ?? [...config.stockLimits.keys()])
+    .filter((id) => config.stockLimits.get(id) > 0 && allowedCollectionEquipment(id, config))
+    .map((id) => catalog.equips.get(id)).filter((equip) => equip && trialEffectsKey(catalog, equip, job).length)] : null;
+  const trialEquips = stockChoices || (gear === "preview" && !preferred.fillEquip ? trialEquipmentChoices(catalog, job, preferred, config) : null);
+  const dualTrial = Boolean(trialEquips && jadeGear === "preview" && !preferred.fillEquip);
+  const trial = jadeGear === "preview" ? trialTemplates(catalog, job, dualTrial ? trialEquips : [null]) : null;
+  const configuredChoices = new Map();
   const previewCache = new Map();
   const groups = [];
   for (const catalogChef of catalog.chefs.values()) {
     const pinnedLoadout = pinned.get(catalogChef.chefId);
     if (pinnedLoadout) {
       const entry = collectionMetric(catalog, pinnedLoadout.chef, pinnedLoadout, job);
-      if (!entry.timeNeedsPoints || entry.points > 0) groups.push([entry]);
+      if (entry.hasRequiredPoints) groups.push([entry]);
       continue;
     }
     const record = records.get(catalogChef.chefId);
@@ -205,18 +221,21 @@ function collectionCandidates(catalog, job, source, gear, archive, config = {}) 
       if (!previewCache.has(key)) {
         previewCache.set(key, collectionChefOptions(catalog, chef, trial(disk), trained, job, config.allowUnmatched));
       }
-      const candidates = previewCache.get(key).map((entry) => ({ ...entry, chef, trained }));
-      if (!preferred.defaultEquip && source === "owned" && equipped) {
+      const affinity = collectionAffinity({ chef: catalogChef }, job);
+      const candidates = previewCache.get(key).map((entry) => ({ ...entry, chef, trained, affinity }));
+      if (!stockAware && !preferred.defaultEquip && source === "owned" && equipped) {
         const entry = collectionMetric(catalog, chef, { ...equipped, trained }, job);
-        if (entry.eligible || config.allowUnmatched) candidates.push(entry);
+        if (entry.hasRequiredPoints && (entry.eligible || config.allowUnmatched)) candidates.push(entry);
       }
       if (candidates.length) groups.push(candidates);
       continue;
     } else {
       const current = equipped || bare;
-      const fallback = preferred.defaultEquip || null;
-      const equips = gear === "preview" ? trialEquips : gear === "none" ? [null] : current.equip ? [current.equip]
-        : fallback ? [fallback, ...(collectionEquipBit(fallback.equipId) ? [null] : [])] : [null, ...(preferred.flavorEquip ? [preferred.flavorEquip] : [])];
+      const baseline = configuredCollectionEquipment(catalog, preferred, current.equip);
+      if (baseline && !configuredChoices.has(baseline.equipId)) configuredChoices.set(baseline.equipId,
+        trialEquipmentChoices(catalog, job, { defaultEquip: baseline }, config));
+      const equips = stockChoices || (gear === "none" ? [null] : baseline ? configuredChoices.get(baseline.equipId)
+        : gear === "preview" ? trialEquips : current.equip ? [current.equip] : [null, ...(preferred.flavorEquip ? [preferred.flavorEquip] : [])]);
       const jades = !trained ? [bare] : jadeGear === "preview" ? trial(disk) : [jadeGear === "current" ? current : bare];
       for (const jade of jades) for (const item of equips) {
         loadouts.push({ ambers: jade.ambers, level: jade.level, equip: item });

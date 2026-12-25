@@ -11,14 +11,50 @@ function zoneButton(label, onClick) {
 
 function collectionZoneStats(result) {
   const { summary, job } = result;
+  if (summary.invalidMembers.length) return [`不可采集 · ${summary.invalidMembers.map(({ chef }) => chef.name).join("、")}缺少本区采集点`,
+    result.locked && "已锁定"].filter(Boolean);
   const unit = collectionModes[job.mode].unit;
   const points = job.target ? `${summary.points} / ${job.target} 点` : `${summary.points} 点`;
-  const output = job.mode === "jade" ? summary.yield && `${yieldNumber(summary.yield.hourly)} ${unit}/小时`
-    : `采集加成 ${signedPoints(summary.bonuses.score)}`;
+  const { score, condiment, condimentThreeStar } = summary.bonuses;
+  const output = job.mode === "condiment" ? [
+    summary.yield && `调料总期望 ${yieldNumber(summary.yield.average)} 份/满仓`,
+    `采集加成 ${signedPoints(score - condiment)}`,
+    `调料加成 ${signedPoints(condiment - condimentThreeStar)}`,
+    `三火调料产量提升 ${signedPoints(condimentThreeStar)}`,
+  ] : [job.mode === "jade" ? summary.yield && `${yieldNumber(summary.yield.hourly)} ${unit}/小时`
+    : `采集加成 ${signedPoints(score)}`];
   const season = summary.yield?.seasonBonus;
-  return [points, output, job.material && `${job.material} ${yieldNumber(summary.goalRate)} 份/小时`,
-    season && `加成季基础 +${season} ${unit}/次`, job.monthly && "月卡加成 +10%",
-    result.locked && "已锁定", result.pinsOnly && "仅保留已锁厨师"].filter(Boolean);
+  const equipment = result.gear === "regional" && summary.team.flatMap((entry) => {
+    if (!entry.equip || collectionChefLocked(result, entry)) return [];
+    const bare = collectionMetric(collectionCatalog, entry.chef, { ...entry, equip: null }, job);
+    const difference = entry.points - bare.points;
+    return [`${entry.chef.name}用${entry.equip.name}${difference ? `（${job.label} ${difference > 0 ? "+" : ""}${difference} 点）` : ""}`];
+  });
+  return [points, ...output, job.material && `${job.material} ${yieldNumber(summary.goalRate)} 份/小时`,
+    equipment?.length && equipment.join("、"),
+    season && `加成季基础 +${season} ${unit}/次`, job.mode === "veg" && job.monthly && "月卡 ×1.1",
+    result.locked && !collectionTeamMeetsTarget(job, summary) && "锁定队伍未达标",
+    result.locked && "已锁定", result.pinsOnly && "仅保留已锁厨师",
+    result.pinsOnly && collectionUnassignedNote(result)].filter(Boolean);
+}
+
+function collectionUnassignedNote(result) {
+  if (!result) return "尚未查询";
+  if (result.edited) return "队伍已清空";
+  const { unassigned, job } = result;
+  if (!unassigned) return "当前条件下没有队伍";
+  if (unassigned.reason === "stopped") return "停止时的方案尚未安排本区";
+  if (unassigned.reason === "allocation") {
+    return "本区可单独达标，本次联合方案未安排";
+  }
+  const { points, people } = unassigned;
+  if (!people) return job.mode === "jade" ? "当前配装下没有可用且采集属性匹配的厨师" : "当前条件下没有可用厨师";
+  const target = job.mode === "jade" ? Math.max(jadeStages[0], job.target) : job.target;
+  const shortage = [
+    people < job.people && `参考队伍 ${people}/${job.people} 人`,
+    points < target && `未达档位 ${yieldNumber(points)}/${target} 点`,
+  ].filter(Boolean);
+  return shortage.join(" · ") || "当前条件下没有满足目标的队伍";
 }
 
 function collectionMemberGear(entry, suits) {
@@ -82,8 +118,10 @@ function collectionZoneType(mode, data) {
   return mode === "veg" ? data[0] : mode;
 }
 
-function collectionZoneCaption(mode, data) {
-  return mode === "condiment" ? techniqueNames[data[0]] + "技法" : data.map((key) => gatherFields[key]).join("＋") + "类采集";
+function collectionZoneCaption(mode, data, area) {
+  if (mode !== "condiment") return data.map((key) => gatherFields[key]).join("＋") + "类采集";
+  const flavor = flavorNames[condimentFlavors[condimentSelections.get(area) ?? 0]];
+  return `${techniqueNames[data[0]]}技法 · ${flavor ? flavor + "味" : "最高口味"}`;
 }
 
 function renderCollectionBoard() {
@@ -107,7 +145,7 @@ function renderCollectionBoard() {
     }
     const note = document.createElement("span");
     note.className = "collection-zone-type";
-    note.textContent = collectionZoneCaption(mode, data);
+    note.textContent = collectionZoneCaption(mode, data, area);
     const caption = document.createElement("div");
     caption.className = "collection-zone-caption";
     caption.append(title, note);
@@ -150,7 +188,7 @@ function renderCollectionBoard() {
       }
       if (result.locked) card.dataset.locked = "true";
     } else {
-      info.textContent = result?.edited ? "队伍已清空" : result ? "当前条件下没有队伍" : "尚未查询";
+      info.textContent = collectionUnassignedNote(result);
     }
     const actions = document.createElement("div");
     actions.className = "collection-zone-actions";
@@ -173,18 +211,43 @@ function renderCollectionBoard() {
     }
     card.append(info, actions);
     if (result?.loadouts.length) {
-      const roster = document.createElement("details");
+      const roster = document.createElement("section");
       roster.className = "collection-zone-roster";
-      roster.open = !collapsedCollectionZones.has(key);
-      roster.addEventListener("toggle", () => {
-        if (!roster.isConnected) return;
-        if (roster.open) collapsedCollectionZones.delete(key);
-        else collapsedCollectionZones.add(key);
+      const header = document.createElement("div");
+      header.className = "collection-roster-header";
+      const heading = zoneButton("", () => {
+        members.hidden = !members.hidden;
+        if (members.hidden) collapsedCollectionZones.add(key);
+        else collapsedCollectionZones.delete(key);
+        heading.setAttribute("aria-expanded", String(!members.hidden));
       });
-      const heading = document.createElement("summary");
       heading.textContent = `队员（${result.loadouts.length} 人）`;
       const members = document.createElement("ul");
       members.className = "collection-zone-members";
+      members.id = `collection-roster-${key}`;
+      members.hidden = collapsedCollectionZones.has(key);
+      heading.setAttribute("aria-controls", members.id);
+      heading.setAttribute("aria-expanded", String(!members.hidden));
+      const breakdown = document.createElement("table");
+      breakdown.className = "collection-roster-breakdown";
+      breakdown.id = `collection-roster-breakdown-${key}`;
+      breakdown.hidden = true;
+      const titles = breakdown.createTHead().insertRow();
+      for (const title of ["厨师", "点数", "采集加成"]) {
+        const cell = document.createElement("th");
+        cell.scope = "col";
+        cell.textContent = title;
+        titles.append(cell);
+      }
+      const body = breakdown.createTBody();
+      const toggle = zoneButton("▸ 点数与加成", () => {
+        breakdown.hidden = !breakdown.hidden;
+        toggle.setAttribute("aria-expanded", String(!breakdown.hidden));
+        toggle.textContent = `${breakdown.hidden ? "▸" : "▾"} 点数与加成`;
+      });
+      toggle.setAttribute("aria-controls", breakdown.id);
+      toggle.setAttribute("aria-expanded", "false");
+      header.append(heading, toggle);
       for (const [index, entry] of result.loadouts.entries()) {
         const member = document.createElement("li");
         const name = document.createElement("strong");
@@ -194,7 +257,18 @@ function renderCollectionBoard() {
           name.className = `collection-origin-${origin}`;
           name.title = origin === "gift" ? "仅限时礼包" : "限时礼包，也可从卡池或集市获得";
         }
-        member.append(name, renderCollectionMemberGear(entry, result.summary.team[index]?.suits || []));
+        const stats = result.summary.team[index];
+        const row = body.insertRow();
+        row.insertCell().textContent = entry.chef.name;
+        const points = row.insertCell();
+        points.textContent = yieldNumber(stats.points);
+        points.title = Object.entries(stats.stats).filter(([field]) => result.job.keys.includes(field))
+          .map(([field, value]) => `${gatherFields[field] || result.job.label} ${value}`).join(" · ");
+        const gain = row.insertCell();
+        gain.textContent = signedPoints(stats.score);
+        gain.title = result.job.mode === "condiment" ? "该厨师的调料相关加成合计" : "该厨师的期望采集加成";
+        name.title ||= entry.chef.name;
+        member.append(name, renderCollectionMemberGear(entry, stats.suits));
         const memberActions = document.createElement("div");
         memberActions.className = "collection-member-actions";
         memberActions.append(collectionEditButton(result, index, "equip", true));
@@ -206,7 +280,7 @@ function renderCollectionBoard() {
         member.append(memberActions);
         members.append(member);
       }
-      roster.append(heading, members);
+      roster.append(header, breakdown, members);
       card.append(roster);
     }
     return card;

@@ -1,6 +1,6 @@
 "use strict";
 
-importScripts("archive-records.js", "collection-model.js", "collection-yield.js", "collection-loadouts.js",
+importScripts("archive-records.js", "collection-harvest-data.js", "collection-yield.js", "collection-model.js", "collection-loadouts.js",
   "collection-search.js", "collection-joint-search.js");
 
 self.onmessage = async ({ data }) => {
@@ -8,7 +8,7 @@ self.onmessage = async ({ data }) => {
     const result = await solveCollectionJobs(data, (step, area) => {
       self.postMessage({ step, area });
       return true;
-    });
+    }, (checkpoint) => self.postMessage({ checkpoint }));
     self.postMessage({ result });
   } catch (error) {
     self.postMessage({ error: error.message });

@@ -24,16 +24,16 @@ function renderFoodGuideData() {
   if (!map) {
     chart.replaceChildren();
     table.hidden = true;
-    status.textContent = "等待公开图鉴加载。";
+    status.textContent = "请选择采集地点。";
     return;
   }
   const points = Number.isFinite(foodGuidePoints.valueAsNumber) ? Math.max(0, foodGuidePoints.valueAsNumber) : Infinity;
   const job = { mode: "veg", map, season: foodGuideSeason.checked, monthly: foodGuideMonthly.checked };
-  const groups = collectionSizes.map((people) => collectionForecast(job, points, people, foodGuideNoBonus));
+  const groups = map.time.map((_, index) => collectionForecast({ ...job, level: index + 1 }, points, 1, foodGuideNoBonus));
   const materials = map.materials.map(({ name, skill }, index) => ({ name, skill, color: foodGuideColors[index % foodGuideColors.length] }));
-  const durations = map.time.map((seconds, index) => `${index + 1} 人 · ${guideDuration(seconds)}`);
+  const durations = map.time.map((seconds, index) => `${index + 1} 级 · ${guideDuration(seconds)}`);
   status.textContent = !groups.some(Boolean) ? "该采集点数尚未解锁食材。"
-    : job.season ? `时产按 ${harvestSeasonCycleDays} 天平均，每个区域仅在 ${harvestSeasonDays} 天的加成季增产。` : "";
+    : job.season ? `按四季各 ${harvestSeasonDays} 天加权，时产按满仓采集时长折算。` : "时产按满仓采集时长折算。";
   table.hidden = false;
   renderFoodGuideChart(chart, durations, groups, materials);
   byId("food-guide-columns").replaceChildren(...["食材", ...durations].map((label) => {
@@ -42,21 +42,21 @@ function renderFoodGuideData() {
     header.textContent = label;
     return header;
   }));
-  byId("food-guide-rows").replaceChildren(...materials.map(({ name, skill }) => {
+  byId("food-guide-rows").replaceChildren(...map.materials.map(({ name, skill, unlock }) => {
     const row = document.createElement("tr");
     const header = document.createElement("th");
     header.scope = "row";
     header.textContent = name;
     const threshold = document.createElement("span");
     threshold.className = "item-id";
-    threshold.textContent = `${skill} 点解锁`;
+    threshold.textContent = `${unlock} 级 · ${skill} 点解锁`;
     header.append(threshold);
     row.append(header);
     for (const group of groups) {
       const material = group?.materials.find((item) => item.name === name);
       const cell = !material ? "—" : {
         text: `${yieldNumber(material.hourly)} 份/小时`,
-        detail: `${material.minimum}–${material.maximum} 份/次${material.seasonBonus ? ` · 加成季基础 +${material.seasonBonus}` : ""}`,
+        detail: `${material.minimum}–${material.maximum} 份/满仓`,
       };
       row.append(renderCell(cell));
     }

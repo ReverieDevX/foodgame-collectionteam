@@ -7,7 +7,7 @@ function collectionImageGroups(modes) {
   return modes.map((mode) => {
     const { label, areas } = collectionModes[mode];
     const cards = Object.entries(areas).map(([area, data]) => ({
-      area, type: collectionZoneType(mode, data), caption: collectionZoneCaption(mode, data),
+      area, type: collectionZoneType(mode, data), caption: collectionZoneCaption(mode, data, area),
       result: collectionBoards.get(collectionBoardKey(mode, area)),
     }));
     return { label, cards };
@@ -19,9 +19,7 @@ function layoutCollectionImageCard(context, card, width, colors) {
   const ready = Boolean(result?.loadouts.length);
   const job = result?.job;
   const caption = [card.caption, job?.material || job?.item].filter(Boolean).join(" · ");
-  const stats = ready ? collectionZoneStats(result) : [
-    result?.edited ? "队伍已清空" : result ? "当前条件下没有队伍" : "尚未查询",
-  ];
+  const stats = ready ? collectionZoneStats(result) : [collectionUnassignedNote(result)];
   const chips = [];
   let x = 0;
   let y = 0;

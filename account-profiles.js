@@ -29,6 +29,33 @@ function activeAccountProfile() {
   return accountProfiles.profiles.find(({ id }) => id === accountProfiles.active);
 }
 
+function importedEquipmentStock(archive) {
+  const counts = {};
+  for (const [, record] of archiveRecords(archive?.chefs)) {
+    const id = recordId(record.equip);
+    if (id && recordStatus(record.got) === true) counts[id] = (counts[id] || 0) + 1;
+  }
+  return counts;
+}
+
+function accountEquipmentStock() {
+  const profile = activeAccountProfile();
+  if (!profile || currentArchiveIsDemo) return new Map();
+  return new Map(Object.entries({ ...profile.importedEquipment, ...profile.equipmentStockOverrides })
+    .map(([id, count]) => [Number(id), collectionEquipBit(id) ? Math.min(count, 1) : count]));
+}
+
+function setAccountEquipmentStock(id, count) {
+  const profile = activeAccountProfile();
+  if (!profile || currentArchiveIsDemo) return;
+  profile.equipmentStockOverrides ||= {};
+  if (count === undefined) delete profile.equipmentStockOverrides[id];
+  else profile.equipmentStockOverrides[id] = count;
+  saveAccountProfiles();
+}
+
+for (const profile of accountProfiles.profiles) profile.importedEquipment ??= importedEquipmentStock(profile.archive);
+
 function saveAccountProfiles() {
   try {
     localStorage.setItem(accountStorageKey, JSON.stringify(accountProfiles));
@@ -44,7 +71,8 @@ function showAccountSaved(message) {
 }
 
 function newAccountProfile(name, archive) {
-  const profile = { id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`, name, archive };
+  const profile = { id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`, name, archive,
+    importedEquipment: importedEquipmentStock(archive) };
   accountProfiles.profiles.push(profile);
   accountProfiles.active = profile.id;
   return profile;
@@ -142,7 +170,7 @@ form.addEventListener("submit", (event) => {
       decorationEffect: data.decorationEffect,
     };
     if (profile) {
-      Object.assign(profile, { archive, allChefs: false, fullTraining: false });
+      Object.assign(profile, { archive, importedEquipment: importedEquipmentStock(data), allChefs: false, fullTraining: false });
     } else {
       let index = accountProfiles.profiles.length + 1;
       while (accountProfiles.profiles.some(({ name }) => name === `账号 ${index}`)) index++;

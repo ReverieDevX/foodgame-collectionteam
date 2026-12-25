@@ -2,33 +2,23 @@
 
 const diskColors = { 0: "万能", 1: "红", 2: "绿", 3: "蓝" };
 const gatherFields = { meat: "肉", fish: "鱼", veg: "菜", creation: "面" };
-const vegAreas = {
-  "牧场": ["meat"], "鸡舍": ["meat"], "猪圈": ["meat"], "菜棚": ["veg"],
-  "菜地": ["veg"], "森林": ["veg"], "作坊": ["creation"], "池塘": ["fish"],
-};
+const gatheringStatKeys = { Meat: "meat", Fish: "fish", Vegetable: "veg", Creation: "creation" };
+const vegAreas = Object.fromEntries(Object.entries(harvestData.gardens).map(([area, { stat }]) => [area, [gatheringStatKeys[stat]]]));
 const gatheringMaterialEffects = { meat: "Material_Meat", fish: "Material_Fish", veg: "Material_Vegetable", creation: "Material_Creation" };
-const jadeAreas = {
-  "藏心亭": ["meat", "veg"],
-  "朝阴山": ["meat", "creation"],
-  "北冥城": ["fish", "creation"],
-  "清空谷": ["meat", "fish"],
-  "还寒洞": ["veg", "creation"],
-  "永昼宫": ["fish", "veg"],
-};
 const jadeAreaTitleTones = {
   "藏心亭": "pink", "朝阴山": "black", "北冥城": "yellow",
   "清空谷": "green", "还寒洞": "blue", "永昼宫": "red",
 };
-const condimentAreas = {
-  "伊尹阁": ["stirfry", ["醋", "蚝油", "苦瓜", "豆瓣", "盐", "味精", "西芹"]],
-  "彭铿阁": ["boil", ["酸菜", "红枣", "菊花", "泡椒", "酱油", "罗勒", "卤水"]],
-  "庖丁阁": ["knife", ["山楂", "甘草", "杏仁", "芥末", "椒盐", "香茅", "香菜"]],
-  "膳祖阁": ["fry", ["乌梅", "蜂蜜", "碱", "花椒", "芝士", "芝麻", "蒜"]],
-  "易牙阁": ["bake", ["柠檬", "冰糖", "丁香", "胡椒", "孜然", "紫苏", "香叶"]],
-  "樊正阁": ["steam", ["酸角", "红糖", "陈皮", "生姜", "豆豉", "鱼露", "料酒"]],
-};
+const jadeAreas = Object.fromEntries(Object.keys(jadeAreaTitleTones).map((area) => [area,
+  Object.keys(gatherFields).filter((key) => harvestData.jade[area].stats.some((stat) => gatheringStatKeys[stat] === key))]));
 const condimentFlavors = ["Sour", "Sweet", "Bitter", "Spicy", "Salty", "Tasty"];
-const condimentStages = [360, 720, 1080];
+const condimentAreas = Object.fromEntries(["伊尹阁", "彭铿阁", "庖丁阁", "膳祖阁", "易牙阁", "樊正阁"].map((area) => {
+  const { technique, drops, flavors } = harvestData.condiments[area];
+  const items = [...condimentFlavors.map((flavor) => flavor.toLowerCase()), ""].map((flavor) =>
+    drops.find((row) => row[5] === flavor && row[6] === (flavors[flavor]?.[0] ?? 0))[1]);
+  return [area, [technique, items]];
+}));
+const condimentStages = harvestData.condiments["易牙阁"].flavors.sweet;
 const condimentTarget = condimentStages.at(-1);
 const maxGatheringPoints = 9999;
 
@@ -50,12 +40,34 @@ function collectionChefOriginStyle(chef) {
 const uniqueCollectionEquipIds = [841, 1088];
 const allCollectionUniqueEquips = (1 << uniqueCollectionEquipIds.length) - 1;
 const collectionStatFields = {
-  Meat: "meat", Fish: "fish", Vegetable: "veg", Creation: "creation",
+  ...gatheringStatKeys,
+  Stirfry: "stirfry", Boil: "boil", Knife: "knife", Fry: "fry", Bake: "bake", Steam: "steam",
   ...Object.fromEntries(condimentFlavors.map((type) => [type, type.toLowerCase()])),
 };
 
 function collectionBoardKey(mode, area) {
   return mode + ":" + area;
+}
+
+function regionalEquipmentIds(job, settings) {
+  const base = settings?.byCategory?.[job.keys[0]] || [];
+  const custom = settings?.byArea?.[job.area];
+  if (!custom?.enabled) return [...new Set(base)];
+  const removed = new Set(custom.remove);
+  return [...new Set([...base, ...custom.add])].filter((id) => !removed.has(id));
+}
+
+function collectionStockUsage(team, pinned) {
+  const usage = new Map();
+  for (const { chef, equip } of team) {
+    if (!equip || pinned?.has(chef.chefId)) continue;
+    usage.set(equip.equipId, (usage.get(equip.equipId) || 0) + 1);
+  }
+  return usage;
+}
+
+function collectionStockSignature(stock) {
+  return stock ? JSON.stringify([...stock].sort(([a], [b]) => a - b)) : "";
 }
 
 function diskLayout(disk) {
@@ -182,15 +194,25 @@ function materialScore(effects, job) {
   const boost = effects.filter(({ type }) => type === "ChanceAdd").reduce((sum, effect) => sum + effect.value, 0);
   let material = 0;
   let condiment = 0;
+  let condimentThreeStar = 0;
+  let condimentGeneral = 0;
+  const condimentByRarity = {};
   const chefCritical = { chance: 0, gain: 0, terms: [] };
   const equipmentCritical = { chance: 0, gain: 0, terms: [] };
   const rarity = condimentStages.indexOf(job.target) + 1;
   for (const effect of effects) {
-    if (effect.type === "Condiment_Gain" && job.mode === "condiment" && (!effect.rarity || effect.rarity === rarity)) {
-      condiment += effect.value;
+    if (effect.type === "Condiment_Gain" && job.mode === "condiment") {
+      const quality = Number(effect.rarity) || 0;
+      if (quality) condimentByRarity[quality] = (condimentByRarity[quality] || 0) + effect.value;
+      else condimentGeneral += effect.value;
+      if (!quality || quality === rarity) {
+        condiment += effect.value;
+        if (quality === 3) condimentThreeStar += effect.value;
+      }
     }
     const targetedFood = job.mode === "veg" && effect.type === gatheringMaterialEffects[job.keys?.[0]];
-    if (effect.type !== "Material_Gain" && !targetedFood) continue;
+    if (job.mode === "jade" || (effect.type !== "Material_Gain" && !targetedFood
+      && !(job.mode === "veg" && effect.type === "ExtraExploreGain"))) continue;
     if (effect.chance == null) {
       material += effect.value;
       continue;
@@ -203,7 +225,8 @@ function materialScore(effects, job) {
   }
   const { gain: critical, terms: criticalTerms } = equipmentCritical.chance > chefCritical.chance
     ? equipmentCritical : chefCritical;
-  return { material, critical, criticalTerms, condiment, score: material + critical + condiment };
+  return { material, critical, criticalTerms, condiment, condimentThreeStar, condimentGeneral, condimentByRarity,
+    score: material + critical + condiment };
 }
 
 function collectionJob(mode, area, itemIndex, target, people, map, harvest = {}, materialName = "") {
@@ -228,6 +251,22 @@ function pointsFor(stats, job) {
   return job.mode === "condiment" ? Math.max(...values) : values.reduce((sum, value) => sum + value, 0);
 }
 
+function collectionAffinity(entry, job) {
+  if (entry.affinity !== undefined) return entry.affinity;
+  const chef = entry.chef;
+  if (job.mode === "condiment" && job.keys.length === 1) {
+    const points = Number(chef[job.keys[0]]) || 0;
+    return Number(points > 0 && condimentFlavors.every((flavor) => (Number(chef[flavor.toLowerCase()]) || 0) <= points));
+  }
+  if (job.mode !== "jade") return 0;
+  const weaker = Math.min(...job.keys.map((field) => Number(chef[field]) || 0));
+  return Number(weaker > 0 && Object.keys(gatherFields).every((field) => job.keys.includes(field) || (Number(chef[field]) || 0) <= weaker));
+}
+
+function collectionTeamAffinity(team, job) {
+  return team.reduce((sum, entry) => sum + collectionAffinity(entry, job), 0);
+}
+
 function collectionGlobalEffects(chef, job) {
   const identities = [chef.chefId, chef.baseChefId].map(recordId);
   return (job.trainingEffects || []).filter(({ ids, tag }) => ids.length
@@ -237,22 +276,23 @@ function collectionGlobalEffects(chef, job) {
 
 function collectionMetricsForEffects(chef, effects, job) {
   const personal = effects.filter((effect) => effect.condition === "Self" && isSimpleEffect(effect, chef));
-  const fields = job.mode === "jade" ? Object.keys(gatherFields) : job.keys;
+  const fields = job.mode === "jade" ? Object.keys(gatherFields) : job.mode === "condiment"
+    ? [...Object.keys(harvestData.condiments[job.area].flavors), job.technique] : job.keys;
   const stats = Object.fromEntries(fields.map((key) => [
     key, Math.ceil(applyStatEffects(chef[key], personal.filter((effect) => collectionStatFields[effect.type] === key)) - 1e-8),
   ]));
   const points = pointsFor(stats, job);
   const bestGather = Object.keys(gatherFields).sort((left, right) => (stats[right] || 0) - (stats[left] || 0)).slice(0, 2);
   const timeEffect = personal.filter(({ type, cal, value }) => type === "ExploreTime" && cal === "Percent" && value < 0);
-  const eligible = (job.mode === "condiment" || !timeEffect.length || points > 0)
-    && (job.mode !== "jade" || (points > 0 && job.keys.every((key) => bestGather.includes(key))));
-  const timeReduction = job.mode !== "condiment" && points > 0 ? timeEffect.reduce((sum, effect) => sum - effect.value, 0) : 0;
+  const hasRequiredPoints = job.mode === "condiment" || job.keys.every((key) => stats[key] > 0);
+  const eligible = hasRequiredPoints && (job.mode !== "jade" || job.keys.every((key) => bestGather.includes(key)));
+  const timeReduction = job.mode === "veg" && points > 0 ? timeEffect.reduce((sum, effect) => sum - effect.value, 0) : 0;
   // The reference applies participating chefs' unconditioned gathering auras to every team member.
   const teamAura = job.mode !== "condiment" ? effects.filter((effect) =>
     effect.condition === "Partial" && !effect.conditionType && !effect.tag && effect.cal === "Abs"
       && job.keys.includes(collectionStatFields[effect.type])
   ).reduce((sum, effect) => sum + effect.value, 0) : 0;
-  return { stats, points, teamAura, timeReduction, timeNeedsPoints: Boolean(timeEffect.length && job.mode !== "condiment"), eligible, ...materialScore(personal, job) };
+  return { stats, points, teamAura, timeReduction, hasRequiredPoints, eligible, ...materialScore(personal, job) };
 }
 
 function collectionMetric(catalog, chef, loadout, job) {
@@ -260,7 +300,8 @@ function collectionMetric(catalog, chef, loadout, job) {
   const suits = equippedSuits(catalog, loadout.ambers);
   const effects = effectsForLoadout(catalog, chef, loadout, suits);
   if (job.trainingEffects?.length) effects.push(...collectionGlobalEffects(chef, job));
-  return { ...loadout, chef, suits, ...collectionMetricsForEffects(chef, effects, job) };
+  const affinity = collectionAffinity({ chef: catalog.chefs?.get(chef.chefId) || chef }, job);
+  return { ...loadout, chef, suits, affinity, ...collectionMetricsForEffects(chef, effects, job) };
 }
 
 function collectionSuitDelta(catalog, entry, job) {
@@ -270,19 +311,23 @@ function collectionSuitDelta(catalog, entry, job) {
     material: entry.material - baseline.material,
     critical: entry.critical - baseline.critical,
     condiment: entry.condiment - baseline.condiment,
+    condimentThreeStar: entry.condimentThreeStar - baseline.condimentThreeStar,
   };
 }
 
 function collectionBonuses(team, baseTraining = 0) {
   let material = baseTraining;
   let score = baseTraining;
+  let condiment = 0, condimentThreeStar = 0;
   const criticalTerms = [];
   for (const entry of team) {
     material += entry.material;
     score += entry.score;
+    condiment += entry.condiment || 0;
+    condimentThreeStar += entry.condimentThreeStar || 0;
     criticalTerms.push(...entry.criticalTerms);
   }
-  return { material, score, criticalTerms, timeReduction: team.reduce((sum, entry) => sum + (entry.timeReduction || 0), 0) };
+  return { material, score, condiment, condimentThreeStar, criticalTerms, timeReduction: team.reduce((sum, entry) => sum + (entry.timeReduction || 0), 0) };
 }
 
 function summarizeCollectionTeam(catalog, loadouts, job) {
@@ -290,7 +335,7 @@ function summarizeCollectionTeam(catalog, loadouts, job) {
   const aura = team.reduce((total, entry) => total + entry.teamAura, 0);
   const points = team.reduce((total, entry) => total + entry.points + aura, 0);
   const stages = job.mode === "jade" ? jadeStages : job.mode === "veg"
-    ? (job.map?.materials || []).map((item) => item.skill) : condimentStages;
+    ? (job.map?.materials || []).filter((item) => !item.unlock || item.unlock <= (job.level ?? defaultHarvestLevel)).map((item) => item.skill) : condimentStages;
   const stage = Math.max(0, ...stages.filter((value) => points >= value));
   const activeJob = job.mode === "condiment" ? { ...job, target: job.target ? Math.min(job.target, stage) : stage } : job;
   if (activeJob.target !== job.target) {
@@ -298,7 +343,31 @@ function summarizeCollectionTeam(catalog, loadouts, job) {
   }
   const baseTraining = job.baseTrainingBonus || 0;
   const bonuses = collectionBonuses(team, baseTraining);
-  const forecast = collectionForecast(job, points, team.length, bonuses);
-  return { team, points, aura, stage, activeJob, bonuses, baseTraining, yield: forecast,
-    goalRate: collectionGoalRate(job, forecast, bonuses.score) };
+  if (job.mode === "condiment") {
+    bonuses.stats = {};
+    bonuses.condimentGeneral = 0;
+    bonuses.condimentByRarity = {};
+    for (const entry of team) {
+      for (const [stat, value] of Object.entries(entry.stats)) bonuses.stats[stat] = (bonuses.stats[stat] || 0) + value;
+      for (const [rarity, value] of Object.entries(entry.condimentByRarity)) {
+        bonuses.condimentByRarity[rarity] = (bonuses.condimentByRarity[rarity] || 0) + value;
+      }
+      bonuses.condimentGeneral += entry.condimentGeneral;
+    }
+  }
+  const invalidMembers = team.filter((entry) => !entry.hasRequiredPoints);
+  const forecast = invalidMembers.length ? null : collectionForecast(job, points, team.length, bonuses);
+  return { team, points, aura, stage, activeJob, bonuses, baseTraining, invalidMembers, yield: forecast,
+    goalRate: invalidMembers.length ? 0 : collectionGoalRate(job, forecast, bonuses.score) };
+}
+
+function collectionTeamMeetsTarget(job, summary) {
+  const { team, points, yield: forecast } = summary;
+  return team.length > 0 && (!job.people || team.length === job.people) && points >= job.target
+    && collectionHasYield(job, forecast);
+}
+
+function collectionHasYield(job, forecast) {
+  if (job.mode === "condiment") return true;
+  return Boolean(forecast && (!job.material || forecast.materials?.some(({ name }) => name === job.material)));
 }

@@ -22,6 +22,7 @@ function collectionPlanSettings(settings) {
     equip150: Boolean(settings.equip150),
     ...(settings.jadeGear ? { jadeGear: settings.jadeGear } : {}),
     defaultEquip: settings.defaultEquip || settings.shoes || 0,
+    fillEquip: settings.fillEquip || 0,
     uniqueEquipMask: collectionUniqueEquipMask(settings),
   };
 }
@@ -44,6 +45,7 @@ function exportCollectionPlan() {
       source: result.source, gear: result.gear, settings: collectionPlanSettings(result.settings),
       batch: batches.get(batch) || 0, locked: Boolean(result.locked),
       edited: Boolean(result.edited), pinsOnly: Boolean(result.pinsOnly),
+      ...(result.unassigned && !result.edited ? { unassigned: result.unassigned } : {}),
       members: result.loadouts.map((entry) => ({
         chef: entry.chef.chefId, equip: entry.equip?.equipId || 0, level: entry.level,
         ambers: Array.from(entry.ambers, (amber) => amber?.amberId || 0),
@@ -54,9 +56,10 @@ function exportCollectionPlan() {
   });
   return {
     format: collectionPlanFormat, version: collectionPlanVersion,
+    regionalEquipment: structuredClone(regionalEquipment),
     harvest: { ...collectionHarvest },
     view: { mode: collectMode(), area: collectArea.value, source: collectSource.value, gear: collectGear.value, jadeGear: collectJadeGear.value, training: collectTraining.value,
-      budget: Number(byId("collection-search-budget").value) },
+      budget: Number(byId("collection-search-budget").value), modePriority: collectModePriority.value },
     modes: Object.fromEntries(Object.entries(collectionModes).map(([mode, rules]) => {
       const settings = collectionSettings[mode];
       return [mode, {
@@ -69,6 +72,7 @@ function exportCollectionPlan() {
     condiments: Object.fromEntries(condimentSelections),
     vegMaterials: Object.fromEntries(vegMaterialSelections),
     exclusions: { chefs: [...excludedChefs], restoredChefs: [...restoredCollectionChefs],
+      labActive: collectLabActive.checked, labTeams: labTeams.map((team) => [...team]),
       equips: [...excludedEquips], gifts: giftExclusionActive,
       paid: paidExclusionActive, gains: gainExclusionActive },
     teams,
@@ -103,10 +107,22 @@ function checkCollectionPlanEquipment(settings) {
   checkCollectionPlan(settings.uniqueEquipMask === undefined || collectionPlanInteger(settings.uniqueEquipMask, 0, allCollectionUniqueEquips));
   checkCollectionPlan(jadeGear === undefined || ["current", "preview", "none"].includes(jadeGear));
   checkCollectionPlan(defaultEquip === 0 || collectionCatalog.equips.has(defaultEquip), "方案里的默认厨具已不在当前图鉴中。");
+  checkCollectionPlan(!settings.fillEquip || collectionCatalog.equips.has(settings.fillEquip), "方案里的补配厨具已不在当前图鉴中。");
 }
 
 function checkCollectionPlanSource(view) {
-  checkCollectionPlan(["owned", "all"].includes(view.source) && ["current", "preview", "none"].includes(view.gear));
+  checkCollectionPlan(["owned", "all"].includes(view.source) && ["current", "preview", "none", "regional"].includes(view.gear));
+}
+
+function readRegionalEquipment(value) {
+  if (value === undefined) return emptyRegionalEquipment();
+  const ids = (list) => Array.isArray(list) && list.every((id) => Number.isSafeInteger(id) && id > 0);
+  checkCollectionPlan(collectionPlanRecord(value?.byCategory) && collectionPlanRecord(value?.byArea)
+    && Object.keys(gatherFields).every((field) => ids(value.byCategory[field]))
+    && Object.entries(value.byArea).every(([area, custom]) => Object.hasOwn(vegAreas, area)
+      && collectionPlanRecord(custom) && typeof custom.enabled === "boolean" && ids(custom.add) && ids(custom.remove)),
+    "区域厨具名单格式无效。");
+  return structuredClone(value);
 }
 
 function readCollectionPlan(data) {
@@ -114,12 +130,19 @@ function readCollectionPlan(data) {
   const legacy = data.version === 1;
   const harvest = legacy ? { season: false, monthly: false } : data.harvest;
   checkCollectionPlan(collectionPlanRecord(harvest) && typeof harvest.season === "boolean" && typeof harvest.monthly === "boolean");
-  const bonusOptions = { season: harvest.season, monthly: harvest.monthly };
+  const level = harvest.level ?? defaultHarvestLevel;
+  checkCollectionPlan(collectionPlanInteger(level, 1, 5));
+  const poolMode = harvest.poolMode ?? "highest";
+  checkCollectionPlan(["highest", "cumulative"].includes(poolMode));
+  const bonusOptions = { season: harvest.season, monthly: harvest.monthly, level, poolMode };
   const { view, modes, condiments, exclusions, teams, vegMaterials = {} } = data;
-  checkCollectionPlan(collectionPlanRecord(view) && collectionPlanArea(view.mode, view.area) && [0, 8500, 28000].includes(view.budget));
+  checkCollectionPlan(collectionPlanRecord(view) && collectionPlanArea(view.mode, view.area)
+    && [0, 1000, 5000, 20000, 8500, 28000].includes(view.budget));
   checkCollectionPlanSource(view);
   checkCollectionPlan(["current", "preview", "none"].includes(view.jadeGear ?? view.gear)
     && ["full", "mine"].includes(view.training ?? "full"));
+  checkCollectionPlan(view.modePriority === undefined
+    || [...collectModePriority.options].some(({ value }) => value === view.modePriority));
   checkCollectionPlan(collectionPlanRecord(modes) && collectionPlanRecord(condiments) && collectionPlanRecord(exclusions));
   for (const [mode, rules] of Object.entries(collectionModes)) {
     const settings = modes[mode];
@@ -140,6 +163,10 @@ function readCollectionPlan(data) {
   checkCollectionPlan(collectionPlanRecord(vegMaterials) && Object.entries(vegMaterials).every(([area, material]) =>
     collectionPlanArea("veg", area) && findVegMap(area)?.materials.some(({ name }) => name === material)));
   const restoredChefs = exclusions.restoredChefs ?? [];
+  const savedLabTeams = exclusions.labTeams ?? [];
+  checkCollectionPlan(typeof (exclusions.labActive ?? false) === "boolean" && Array.isArray(savedLabTeams)
+    && (exclusions.labTeams === undefined || savedLabTeams.length === labTeams.length)
+    && savedLabTeams.every((team) => Array.isArray(team) && team.length === 5 && team.every((id) => id === 0 || collectionCatalog.chefs.has(id))));
   checkCollectionPlan(Array.isArray(exclusions.chefs) && exclusions.chefs.every((id) => collectionCatalog.chefs.has(id))
     && Array.isArray(restoredChefs) && restoredChefs.every((id) => collectionCatalog.chefs.has(id))
     && Array.isArray(exclusions.equips) && exclusions.equips.every((id) => collectionCatalog.equips.has(id))
@@ -154,7 +181,7 @@ function readCollectionPlan(data) {
   const locked = { excluded: new Set(), uniqueUsed: 0 };
   for (const team of teams) {
     checkCollectionPlan(collectionPlanRecord(team) && collectionPlanArea(team.mode, team.area));
-    const { mode, area, people, target, item, source, gear, settings, material = "", baseTrainingBonus = 0 } = team;
+    const { mode, area, people, target, item, source, gear, settings, material = "", baseTrainingBonus = 0, unassigned } = team;
     const key = collectionBoardKey(mode, area);
     const map = mode === "veg" ? findVegMap(area) : null;
     checkCollectionPlan(!results.has(key) && collectionPlanInteger(people, 0, 5) && collectionPlanTarget(mode, area, target)
@@ -163,6 +190,13 @@ function readCollectionPlan(data) {
       && ["locked", "edited", "pinsOnly"].every((flag) => typeof team[flag] === "boolean"));
     checkCollectionPlanSource(team);
     checkCollectionPlanEquipment(settings);
+    if (unassigned !== undefined) {
+      checkCollectionPlan(collectionPlanRecord(unassigned) && (
+        unassigned.reason === "stopped"
+        || (unassigned.reason === "allocation" && typeof unassigned.optimal === "boolean")
+        || (unassigned.reason === "requirements" && Number.isFinite(unassigned.points)
+          && collectionPlanInteger(unassigned.people, 0, 5))));
+    }
     checkCollectionPlan(material === "" || map?.materials.some(({ name }) => name === material));
     checkCollectionPlan(Number.isFinite(baseTrainingBonus) && baseTrainingBonus >= 0 && baseTrainingBonus <= 10000
       && (mode === "veg" || baseTrainingBonus === 0));
@@ -206,14 +240,16 @@ function readCollectionPlan(data) {
     if (team.batch && !batches.has(team.batch)) batches.set(team.batch, Symbol("collection-plan"));
     results.set(key, {
       job, source, gear, settings: collectionPlanSettings(settings), batch: batches.get(team.batch),
-      locked: team.locked, edited: team.edited, pinsOnly: team.pinsOnly,
+      locked: team.locked, edited: team.edited, pinsOnly: team.pinsOnly, unassigned,
       loadouts, summary: summarizeCollectionTeam(collectionCatalog, loadouts, job),
     });
   }
-  return { view, modes, condiments, exclusions, results, pins, harvest: bonusOptions, vegMaterials };
+  return { view, modes, condiments, exclusions, results, pins, harvest: bonusOptions, vegMaterials,
+    regionalEquipment: readRegionalEquipment(data.regionalEquipment) };
 }
 
 function applyCollectionPlan(plan) {
+  regionalEquipment = plan.regionalEquipment;
   setCollectionAllStatus();
   resetCollectionResult();
   collectionBoards.clear();
@@ -230,6 +266,9 @@ function applyCollectionPlan(plan) {
   giftExclusionActive = plan.exclusions.gifts;
   paidExclusionActive = Boolean(plan.exclusions.paid);
   gainExclusionActive = Boolean(plan.exclusions.gains);
+  collectLabActive.checked = Boolean(plan.exclusions.labActive);
+  for (const [index, team] of labTeams.entries()) team.splice(0, 5, ...(plan.exclusions.labTeams?.[index] || Array(5).fill(0)));
+  renderCollectionLab();
   renderLimitedGiftChefs();
   renderLimitedGiftChefs("paid");
   renderCollectionGainExclusion();
@@ -255,7 +294,8 @@ function applyCollectionPlan(plan) {
   collectGear.value = gear;
   collectJadeGear.value = plan.view.jadeGear ?? gear;
   collectTraining.value = plan.view.training ?? "full";
-  byId("collection-search-budget").value = String(budget);
+  collectModePriority.value = plan.view.modePriority ?? collectModePriority.options[0].value;
+  byId("collection-search-budget").value = String(({ 8500: 1000, 28000: 5000 })[budget] ?? budget);
   byId("collection-board-status").textContent = "";
   renderCollectionMode();
   updateCollectionInputs();
