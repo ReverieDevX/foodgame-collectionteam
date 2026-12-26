@@ -73,7 +73,7 @@ function showCollectionTeam() {
     const rows = (yieldEstimate?.materials || []).map((item) => {
       const row = document.createElement("tr");
       const material = { text: item.name, detail: `每份 ${item.cycle} 秒 · 页面显示 ${item.displayed} 份` };
-      row.append(...[material, `${yieldNumber(item.minimum)}–${yieldNumber(item.maximum)}`, { text: yieldNumber(item.average), detail: settlementText(item.scenarios) }, ...collectionYieldPeriods(item.hourly).map(yieldNumber)].map(renderCell));
+      row.append(...[material, `${yieldNumber(item.minimum)}–${yieldNumber(item.maximum)}`, yieldNumber(item.average), ...collectionYieldPeriods(item.hourly).map(yieldNumber)].map(renderCell));
       return row;
     });
     if (!rows.length) {
@@ -156,7 +156,7 @@ function renderCondimentEstimate(job, estimate) {
   byId("collection-condiment-rows").replaceChildren(...materials.map((item) => {
     const row = document.createElement("tr");
     row.append(...[{ text: item.name, detail: `ID ${item.id}` }, `${item.rarity} 火`, item.weight,
-      `${yieldNumber(item.probability * 100)}%`, { text: yieldNumber(item.average), detail: settlementText(item.scenarios) }, yieldNumber(item.hourly)].map(renderCell));
+      `${yieldNumber(item.probability * 100)}%`, yieldNumber(item.average), yieldNumber(item.hourly)].map(renderCell));
     return row;
   }));
 }
@@ -190,6 +190,22 @@ function showCollectionBreakdown(summary, job) {
   const rule = document.createElement("p");
   rule.textContent = "采集页显示按原始耗时向下取整。结算顺序为基础产量（保留小数）→ 采集加成后取整 → 雍正后取整 → 月卡后取整。每步向下取整，未生效的倍率按 1 计算。";
   panel.replaceChildren(list, total, rule);
+  if (summary.yield && (job.mode === "veg" || job.mode === "condiment")) {
+    const details = document.createElement("details");
+    const heading = document.createElement("summary");
+    heading.textContent = job.mode === "veg" ? "各食材结算过程（份）" : "各调料结算过程（抽）";
+    details.append(heading);
+    details.addEventListener("toggle", () => {
+      if (!details.open || details.childElementCount > 1) return;
+      for (const item of summary.yield.materials) {
+        const line = document.createElement("p");
+        line.style.whiteSpace = "pre-line";
+        line.textContent = item.name + "\n" + settlementText(item.scenarios);
+        details.append(line);
+      }
+    });
+    panel.append(details);
+  }
   if (summary.yield && job.mode !== "condiment") {
     const estimate = summary.yield;
     const calculation = document.createElement("p");
