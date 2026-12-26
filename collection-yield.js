@@ -16,7 +16,8 @@ function jadeYieldAt(area, points, level = defaultHarvestLevel, elapsed) {
   const interpolatedCycle = stage === points ? cycle : next
     ? cycle + (next[1] - cycle) * (points - stage) / (next[0] - stage) : null;
   const hours = seconds / 3600;
-  return { name: map.name, stage, cycle, hours, average, min: average, max: average,
+  return { name: map.name, stage, cycle, hours, average, displayed: average, timed: true,
+    cases: [{ progress: seconds / cycle, days: harvestSeasonCycleDays, unitSeconds: cycle, offset: 0 }], min: average, max: average,
     hourly: hours ? average / hours : 0, theoreticalHourly: 3600 / cycle,
     interpolated: interpolatedCycle ? Math.floor(seconds / interpolatedCycle) : null };
 }
@@ -36,7 +37,7 @@ function vegYieldAt(map, points, people, season = false, level = defaultHarvestL
           return { season: season === true ? index + 1 : (season || 0), offset, unitSeconds, progress: seconds / unitSeconds,
             days: season === true ? harvestSeasonDays : harvestSeasonCycleDays };
         });
-        return { name, cycle: cycle[slot], cases };
+        return { name, cycle: cycle[slot], displayed: Math.floor(seconds / cycle[slot]), cases };
       });
     return materials.length ? { hours, materials, timed: true, cooldown: map.cooldown[slot] } : null;
   }
@@ -57,15 +58,22 @@ function collectionYieldAt(job, points, people, timeReduction = 0) {
   return job.mode === "jade" ? jadeYieldAt(job.area, points, job.level, job.elapsed) : null;
 }
 
-function timedHarvestQuantity(progress, bonus, monthly) {
-  const afterSkill = harvestSkillAmount(progress, bonus);
-  return Math.floor(harvestMonthlyAmount(afterSkill, monthly) + 1e-9);
+function timedHarvestQuantity(progress, bonus, monthly, yongzhengBonus = 0) {
+  return harvestSettlement(progress, bonus, monthly, yongzhengBonus).quantity;
 }
 
-function timedHarvestScenarios(item, bonus, monthly, outcomes) {
+function harvestSettlement(progress, bonus, monthly, yongzhengBonus = 0) {
+  const amount = harvestSkillAmount(progress, bonus);
+  const afterSkill = Math.floor(amount + Number.EPSILON * amount);
+  const afterYongzheng = Math.floor(afterSkill * (100 + yongzhengBonus) / 100);
+  const quantity = Math.floor(harvestMonthlyAmount(afterYongzheng, monthly));
+  return { afterSkill, afterYongzheng, quantity };
+}
+
+function timedHarvestScenarios(item, bonuses, monthly, outcomes) {
   return item.cases.flatMap((season) => outcomes.map(({ bonus: critical, probability }) => ({
     ...season, critical, probability,
-    quantity: timedHarvestQuantity(season.progress, bonus + critical, monthly),
+    ...harvestSettlement(season.progress, (bonuses.material || 0) + critical, monthly, bonuses.yongzhengBonus),
   })));
 }
 
@@ -74,11 +82,14 @@ function timedHarvestAverage(scenarios) {
     total + days / harvestSeasonCycleDays * probability * quantity, 0);
 }
 
-function condimentForecast(area, stats, bonuses, { elapsed, poolMode = "highest", drawsPerCycle = 1 } = {}) {
+function condimentForecast(area, stats, bonuses, { elapsed, monthly, poolMode = "highest", drawsPerCycle = 1 } = {}) {
   const map = harvestData.condiments[area];
   const seconds = Math.min(elapsed ?? map.time, map.time);
   const cycles = Math.floor(seconds / map.cycle);
-  const draws = cycles * drawsPerCycle;
+  const progress = seconds / map.cycle * drawsPerCycle;
+  const outcomes = harvestCriticalOutcomes(bonuses.criticalTerms || []);
+  const pool = { cases: [{ progress, days: harvestSeasonCycleDays }] };
+  const draws = timedHarvestAverage(timedHarvestScenarios(pool, bonuses, monthly, outcomes));
   const technique = stats[map.technique] || 0;
   const stages = Object.fromEntries(Object.entries(map.flavors).map(([flavor, thresholds]) =>
     [flavor, thresholds.findLast((threshold) => threshold <= (stats[flavor] || 0)) ?? 0]));
@@ -95,11 +106,12 @@ function condimentForecast(area, stats, bonuses, { elapsed, poolMode = "highest"
   const materials = [...items.values()].map((item) => {
     const probability = weight ? item.weight / weight : 0;
     const bonus = (bonuses.condimentGeneral || 0) + (bonuses.condimentByRarity?.[item.rarity] || 0);
-    const average = draws * probability * (1 + bonus / 100);
-    return { ...item, probability, average, hourly: hours ? average / hours : 0 };
+    const scenarios = timedHarvestScenarios(pool, { ...bonuses, material: (bonuses.material || 0) + bonus }, monthly, outcomes);
+    const average = probability * timedHarvestAverage(scenarios);
+    return { ...item, scenarios, probability, average, hourly: hours ? average / hours : 0 };
   });
   const average = materials.reduce((total, item) => total + item.average, 0);
-  return { hours, average, hourly: hours ? average / hours : 0, cycles, draws, weight, materials, stages, technique,
+  return { hours, average, hourly: hours ? average / hours : 0, cycles, displayed: cycles * drawsPerCycle, draws, weight, materials, stages, technique,
     techniqueStage: map.techniqueStages.findLast((threshold) => threshold <= technique) ?? 0 };
 }
 
@@ -179,11 +191,11 @@ function expectedHarvestAverage(range, fixedBonus, monthly, outcomes) {
 }
 
 function harvestRateEnvelope(job, count) {
-  if (job.mode === "jade") return (points) => collectionYieldAt(job, points, count)?.hourly ?? 0;
+
   const training = job.baseTrainingBonus || 0;
   const rates = new Map();
   const limit = job.mode === "jade" ? jadeStages.at(-1) : Math.max(0, ...(job.map?.materials || []).map((item) => item.skill));
-  return (points, mean, timeReduction = 0) => {
+  return (points, mean, timeReduction = 0, yongzhengBonus = 0) => {
     const stagePoints = Math.min(points, limit);
     if (!rates.has(stagePoints)) {
       const base = collectionYieldAt(job, stagePoints, count);
@@ -206,7 +218,8 @@ function harvestRateEnvelope(job, count) {
       rates.set(stagePoints, { slope, rounding, unclamped });
     }
     const { slope, rounding, unclamped } = rates.get(stagePoints);
-    const rate = (slope * (1 + (training + mean) / 100) + rounding) / collectionHours(1, timeReduction);
+    const rate = (slope * (1 + (training + mean) / 100) * (1 + yongzhengBonus / 100) + rounding)
+      / collectionHours(1, timeReduction);
     return unclamped ? rate + 1e-8 * Math.max(1, rate) : Infinity;
   };
 }
@@ -220,14 +233,23 @@ function collectionHours(baseHours, timeReduction = 0) {
 }
 
 function collectionRate(job, points, people, bonuses, knownOutcomes) {
-  if (job.mode === "condiment" || job.bonusObjective) return bonuses.score;
+  if (job.mode === "condiment") {
+    const map = harvestData.condiments[job.area];
+    const seconds = Math.min(job.elapsed ?? map.time, map.time);
+    const progress = seconds / map.cycle * (job.drawsPerCycle ?? 1);
+    const outcomes = knownOutcomes ?? harvestCriticalOutcomes(bonuses.criticalTerms || []);
+    const fixed = (bonuses.material || 0) + (bonuses.condiment || 0);
+    return outcomes.reduce((sum, { probability, bonus }) => sum + probability *
+      timedHarvestQuantity(progress, fixed + bonus, job.monthly, bonuses.yongzhengBonus), 0);
+  }
+  if (job.bonusObjective) return bonuses.score;
   const base = collectionYieldAt(job, points, people, bonuses.timeReduction);
   if (!base?.hours) return 0;
-  if (job.mode === "jade") return base.hourly;
-  const outcomes = knownOutcomes ?? harvestCriticalOutcomes(bonuses.criticalTerms);
+
+  const outcomes = knownOutcomes ?? harvestCriticalOutcomes(bonuses.criticalTerms || []);
   const items = !base.materials ? [base] : job.material ? base.materials.filter(({ name }) => name === job.material) : base.materials;
   if (base.timed) return items.reduce((total, item) =>
-    total + timedHarvestAverage(timedHarvestScenarios(item, bonuses.material, job.monthly, outcomes)), 0) / base.hours;
+    total + timedHarvestAverage(timedHarvestScenarios(item, bonuses, job.monthly, outcomes)), 0) / base.hours;
   return items.reduce((total, item) =>
     total + expectedHarvestAverage(item, bonuses.material, job.monthly, outcomes), 0) / collectionHours(base.hours, bonuses.timeReduction);
 }
@@ -239,7 +261,7 @@ function priorityHarvestCalculation(job, points, people, bonuses) {
   if (!item) return null;
   const outcomes = harvestCriticalOutcomes(bonuses.criticalTerms).sort((left, right) => left.bonus - right.bonus);
   if (collection.timed) {
-    const scenarios = timedHarvestScenarios(item, bonuses.material, job.monthly, outcomes);
+    const scenarios = timedHarvestScenarios(item, bonuses, job.monthly, outcomes);
     return { timed: true, cycle: item.cycle, hours: collection.hours, scenarios, average: timedHarvestAverage(scenarios) };
   }
   const seasons = harvestSeasonOutcomes(item).map((season) => {
@@ -270,22 +292,28 @@ function collectionForecast(job, points, people, bonuses) {
   if (job.mode === "condiment") return people ? condimentForecast(job.area, bonuses.stats || {}, bonuses, job) : null;
   const base = collectionYieldAt(job, points, people, bonuses.timeReduction);
   if (!base) return null;
-  if (job.mode === "jade") return { ...base, minimum: base.min, maximum: base.max };
-  const outcomes = harvestCriticalOutcomes(bonuses.criticalTerms);
+  if (job.mode === "jade") {
+    const scenarios = timedHarvestScenarios(base, bonuses, job.monthly, harvestCriticalOutcomes(bonuses.criticalTerms || []));
+    const average = timedHarvestAverage(scenarios);
+    const quantities = scenarios.map(({ quantity }) => quantity);
+    return { ...base, scenarios, average, hourly: base.hours ? average / base.hours : 0,
+      minimum: Math.min(...quantities), maximum: Math.max(...quantities) };
+  }
+  const outcomes = harvestCriticalOutcomes(bonuses.criticalTerms || []);
   if (base.timed) {
     const materials = base.materials.map((item) => {
-      const scenarios = timedHarvestScenarios(item, bonuses.material, job.monthly, outcomes);
+      const scenarios = timedHarvestScenarios(item, bonuses, job.monthly, outcomes);
       const quantities = scenarios.map(({ quantity }) => quantity);
       const average = timedHarvestAverage(scenarios);
-      return { name: item.name, cycle: item.cycle, minimum: Math.min(...quantities), maximum: Math.max(...quantities),
+      return { name: item.name, cycle: item.cycle, displayed: item.displayed, scenarios, minimum: Math.min(...quantities), maximum: Math.max(...quantities),
         average, hourly: base.hours ? average / base.hours : 0 };
     });
     // Match each material to the same season index and team proc outcome in the total range.
     const totals = base.materials[0].cases.flatMap((_, index) => outcomes.map(({ bonus }) =>
       base.materials.reduce((total, item) => total +
-        timedHarvestQuantity(item.cases[index].progress, bonuses.material + bonus, job.monthly), 0)));
+        timedHarvestQuantity(item.cases[index].progress, bonuses.material + bonus, job.monthly, bonuses.yongzhengBonus), 0)));
     const average = materials.reduce((total, item) => total + item.average, 0);
-    return { hours: base.hours, average, hourly: base.hours ? average / base.hours : 0,
+    return { hours: base.hours, displayed: materials.reduce((sum, item) => sum + item.displayed, 0), average, hourly: base.hours ? average / base.hours : 0,
       minimum: Math.min(...totals), maximum: Math.max(...totals), cooldown: base.cooldown, materials };
   }
   const minBonus = bonuses.material + Math.min(...outcomes.map(({ bonus }) => bonus));

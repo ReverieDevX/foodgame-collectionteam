@@ -169,7 +169,7 @@ function collectionChefOptions(catalog, chef, loadouts, trained, job, allowUnmat
   for (const loadout of loadouts) {
     const entry = collectionMetric(catalog, chef, { ...loadout, trained }, job);
     if (!entry.hasRequiredPoints || (!entry.eligible && !allowUnmatched)) continue;
-    const key = [entry.eligible, uniqueCollectionEquip(entry), entry.timeReduction > 0, job.mode === "condiment" ? "" : collectionCriticalKey(entry),
+    const key = [entry.eligible, uniqueCollectionEquip(entry), entry.timeReduction > 0, collectionCriticalKey(entry),
       job.stockAware ? entry.equip?.equipId : 0].join("|");
     const frontier = fronts.get(key) || [];
     if (frontier.some((other) => dominates(other, entry))) continue;
@@ -216,7 +216,7 @@ function collectionCandidates(catalog, job, source, gear, archive, config = {}) 
       const fields = job.mode === "jade" ? Object.keys(gatherFields) : job.keys;
       const relevant = (ids) => skillEntries(catalog, ids).filter((effect) =>
         trialAssetEffectApplies(effect, job) || effect.type === "MutiEquipmentSkill");
-      const key = JSON.stringify([diskLayout(disk), disk?.maxLevel, fields.map((field) => chef[field] || 0),
+      const key = JSON.stringify([diskLayout(disk), disk?.maxLevel, fields.map((field) => chef[field] || 0), chef.chefId === yongzhengChefId,
         chef.tags || [], collectionGlobalEffects(chef, job), relevant(chef.skill), relevant(trained && chef.ultimateSkillList)]);
       if (!previewCache.has(key)) {
         previewCache.set(key, collectionChefOptions(catalog, chef, trial(disk), trained, job, config.allowUnmatched));

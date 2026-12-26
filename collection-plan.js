@@ -201,7 +201,7 @@ function readCollectionPlan(data) {
     checkCollectionPlan(Number.isFinite(baseTrainingBonus) && baseTrainingBonus >= 0 && baseTrainingBonus <= 10000
       && (mode === "veg" || baseTrainingBonus === 0));
     const job = collectionJob(mode, area, item, mode === "condiment" ? condimentTarget : target, people, map,
-      { ...bonusOptions, baseTrainingBonus, bonusObjective: mode === "veg" && !material,
+      { ...bonusOptions, baseTrainingBonus, bonusObjective: false,
         trainingEffects: mode === "condiment" ? [] : gatheringTrainingEffects(collectionCatalog, collectionTrainingArchive(), view.training !== "mine") }, material);
     const fixed = new Map();
     const occupied = { excluded: new Set(), uniqueUsed: 0 };

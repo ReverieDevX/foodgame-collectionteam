@@ -12,6 +12,13 @@ function renderCollectionCards(id, cards) {
   }));
 }
 
+function settlementText(scenarios) {
+  return scenarios.map(({ progress, afterSkill, afterYongzheng, quantity, probability, season }) => {
+    const label = [season && `季${season}`, probability < 1 && `${yieldNumber(probability * 100)}%`].filter(Boolean).join(" ");
+    return `${label ? label + " " : ""}${yieldNumber(progress)} → ${afterSkill} → ${afterYongzheng} → ${quantity}`;
+  }).join("\n");
+}
+
 function showCollectionTeam() {
   const { job, loadouts, edited, locked } = collectionResult;
   const summary = summarizeCollectionTeam(collectionCatalog, loadouts, job);
@@ -55,6 +62,7 @@ function showCollectionTeam() {
   ]);
   byId("collection-yield-metrics").hidden = !unit;
   renderCollectionCards("collection-yield-metrics", [
+    ["采集页显示", yieldEstimate ? `${yieldEstimate.displayed} ${job.mode === "condiment" ? "抽" : unit}` : "—"],
     ...(job.mode === "veg" ? [["满仓试算范围", yieldEstimate ? `${yieldNumber(yieldEstimate.minimum)}–${yieldNumber(yieldEstimate.maximum)} ${unit}` : "—"]] : []),
     [job.mode === "jade" ? "满仓片数" : "满仓期望", yieldEstimate ? `${yieldNumber(yieldEstimate.average)} ${unit}` : "—"],
     ...["每小时", "每天", "每轮（35 天）"].map((label, index) =>
@@ -64,8 +72,8 @@ function showCollectionTeam() {
   if (job.mode === "veg") {
     const rows = (yieldEstimate?.materials || []).map((item) => {
       const row = document.createElement("tr");
-      const material = { text: item.name, detail: `基础每份 ${guideDuration(item.cycle)}` };
-      row.append(...[material, `${yieldNumber(item.minimum)}–${yieldNumber(item.maximum)}`, yieldNumber(item.average), ...collectionYieldPeriods(item.hourly).map(yieldNumber)].map(renderCell));
+      const material = { text: item.name, detail: `每份 ${item.cycle} 秒 · 页面显示 ${item.displayed} 份` };
+      row.append(...[material, `${yieldNumber(item.minimum)}–${yieldNumber(item.maximum)}`, { text: yieldNumber(item.average), detail: settlementText(item.scenarios) }, ...collectionYieldPeriods(item.hourly).map(yieldNumber)].map(renderCell));
       return row;
     });
     if (!rows.length) {
@@ -113,6 +121,7 @@ function showCollectionTeam() {
     const gainText = [
       material ? `素材 ${signedPoints(material)}` : "",
       critical ? `概率折算 ${signedPoints(critical)}` : "",
+      entry.yongzhengBonus ? `独立产量倍率 ×${yieldNumber(1 + entry.yongzhengBonus / 100)}` : "",
       condiment !== condimentThreeStar ? `调料加成 ${signedPoints(condiment - condimentThreeStar)}` : "",
       condimentThreeStar ? `三火调料产量提升 ${signedPoints(condimentThreeStar)}` : "",
       suitContributions.length ? `其中套装 · ${suitContributions.join("、")}` : "",
@@ -143,11 +152,11 @@ function renderCondimentEstimate(job, estimate) {
   const { cycles, draws, weight, technique, techniqueStage, stages, materials } = estimate;
   const map = harvestData.condiments[job.area];
   const flavorStages = condimentFlavors.map((flavor) => `${flavorNames[flavor]} ${stages[flavor.toLowerCase()]}`).join("、");
-  byId("collection-condiment-note").textContent = `${techniqueNames[map.technique]} ${technique} 点（厨艺档 ${techniqueStage}） · 味型档 ${flavorStages}。按每 ${guideDuration(map.cycle)} 抽一次试算，${cycles} 周期、${draws} 抽，入池总权重 ${weight}。品质增产只计入对应品质，厨艺档效果待实测。`;
+  byId("collection-condiment-note").textContent = `${techniqueNames[map.technique]} ${technique} 点（厨艺档 ${techniqueStage}） · 味型档 ${flavorStages}。按每 ${guideDuration(map.cycle)} 抽一次试算，${cycles} 个完整周期，通用加成结算后预计 ${yieldNumber(draws)} 抽，入池总权重 ${weight}。品质增产只计入对应品质，厨艺档效果待实测。`;
   byId("collection-condiment-rows").replaceChildren(...materials.map((item) => {
     const row = document.createElement("tr");
     row.append(...[{ text: item.name, detail: `ID ${item.id}` }, `${item.rarity} 火`, item.weight,
-      `${yieldNumber(item.probability * 100)}%`, yieldNumber(item.average), yieldNumber(item.hourly)].map(renderCell));
+      `${yieldNumber(item.probability * 100)}%`, { text: yieldNumber(item.average), detail: settlementText(item.scenarios) }, yieldNumber(item.hourly)].map(renderCell));
     return row;
   }));
 }
@@ -162,6 +171,7 @@ function showCollectionBreakdown(summary, job) {
     const parts = [`固定素材 ${signedPoints(entry.material)}`];
     if (terms.length) parts.push(`概率（${terms.join(" ＋ ")} = ${signedPoints(entry.critical)}）`);
     if (entry.timeReduction) parts.push(`采集时间 −${yieldNumber(entry.timeReduction)}%`);
+    if (entry.yongzhengBonus) parts.push(`独立产量倍率 ×${yieldNumber(1 + entry.yongzhengBonus / 100)}`);
     if (entry.condiment !== entry.condimentThreeStar) parts.push(`调料加成 ${signedPoints(entry.condiment - entry.condimentThreeStar)}`);
     if (entry.condimentThreeStar) parts.push(`三火调料产量提升 ${signedPoints(entry.condimentThreeStar)}`);
     item.append(name, ` ${parts.join(" ＋ ")} → ${signedPoints(entry.score)}`);
@@ -177,17 +187,21 @@ function showCollectionBreakdown(summary, job) {
   if (summary.baseTraining) contributions.push(`${signedPoints(summary.baseTraining)} 基修`);
   total.textContent = `期望采集加成 ${contributions.join(" ＋ ")} = ${signedPoints(summary.bonuses.score)}`;
   const panel = byId("collection-breakdown");
-  panel.replaceChildren(list, total);
+  const rule = document.createElement("p");
+  rule.textContent = "采集页显示按原始耗时向下取整。结算顺序为基础产量（保留小数）→ 采集加成后取整 → 雍正后取整 → 月卡后取整。每步向下取整，未生效的倍率按 1 计算。";
+  panel.replaceChildren(list, total, rule);
   if (summary.yield && job.mode !== "condiment") {
     const estimate = summary.yield;
     const calculation = document.createElement("p");
     if (job.mode === "jade") {
       const interpolation = estimate.interpolated != null && summary.points !== estimate.stage
         ? `档间线性插值对照为 ${estimate.interpolated} 片。` : "";
-      calculation.textContent = `${estimate.name} · ${estimate.stage} 点档每片 ${estimate.cycle} 秒。满仓片数为 ${estimate.hours * 3600} ÷ ${estimate.cycle} 后向下取整，得 ${estimate.average} 片。${interpolation}`;
+      calculation.textContent = `${estimate.name} · ${estimate.stage} 点档每片 ${estimate.cycle} 秒。结算过程 ${settlementText(estimate.scenarios)}，期望 ${yieldNumber(estimate.average)} 片。${interpolation}`;
     } else {
       const seasonal = job.season ? "四个季节各按 7 天加权。" : "";
-      calculation.textContent = `每种食材按满仓时长除以调整后的单份耗时，乘素材倍率${job.monthly ? "和独立的月卡倍率 1.1" : ""}后向下取整。${seasonal}暴击按概率加权。时产按采集时长折算，冷却单独列示。`;
+
+
+      calculation.textContent = `以满仓时长除以调整后的单份耗时得到含季节减免的基础产量。${seasonal}暴击按概率加权。时产按采集时长折算，冷却单独列示。`;
     }
     panel.append(calculation);
   }
@@ -210,12 +224,13 @@ function renderPriorityHarvest(summary, job) {
   }
   if (steps.timed) {
     const note = document.createElement("p");
-    note.textContent = `基础耗时 ${steps.cycle} 秒/份。固定素材加成 ${signedPoints(summary.bonuses.material)}，月卡${job.monthly ? "独立倍率 ×1.1" : "关闭"}。`;
+    const yongzheng = summary.bonuses.yongzhengBonus ? `，雍正独立倍率 ×${yieldNumber(1 + summary.bonuses.yongzhengBonus / 100)}` : "";
+    note.textContent = `基础耗时 ${steps.cycle} 秒/份。固定素材加成 ${signedPoints(summary.bonuses.material)}，月卡${job.monthly ? "独立倍率 ×1.1" : "关闭"}${yongzheng}。`;
     const list = document.createElement("ul");
     for (const scenario of steps.scenarios) {
       const item = document.createElement("li");
       const season = scenario.season ? `季节 ${scenario.season}，` : "";
-      item.textContent = `${season}单份耗时 ${yieldNumber(scenario.unitSeconds)} 秒，暴击增量 ${signedPoints(scenario.critical)}（${yieldNumber(scenario.probability * 100)}%），满仓试算 ${scenario.quantity} 份。`;
+      item.textContent = `${season}单份耗时 ${yieldNumber(scenario.unitSeconds)} 秒，暴击增量 ${signedPoints(scenario.critical)}（${yieldNumber(scenario.probability * 100)}%），结算 ${settlementText([scenario])} 份。`;
       list.append(item);
     }
     const rate = document.createElement("p");

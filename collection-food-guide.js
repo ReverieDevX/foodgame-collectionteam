@@ -56,7 +56,7 @@ function renderFoodGuideData() {
       const material = group?.materials.find((item) => item.name === name);
       const cell = !material ? "—" : {
         text: `${yieldNumber(material.hourly)} 份/小时`,
-        detail: `${material.minimum}–${material.maximum} 份/满仓`,
+        detail: `页面显示 ${material.displayed} 份 · 结算 ${material.minimum}–${material.maximum} 份/满仓`,
       };
       row.append(renderCell(cell));
     }

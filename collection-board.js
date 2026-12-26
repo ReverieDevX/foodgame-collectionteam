@@ -32,7 +32,7 @@ function collectionZoneStats(result) {
   });
   return [points, ...output, job.material && `${job.material} ${yieldNumber(summary.goalRate)} 份/小时`,
     equipment?.length && equipment.join("、"),
-    season && `加成季基础 +${season} ${unit}/次`, job.mode === "veg" && job.monthly && "月卡 ×1.1",
+    season && `加成季基础 +${season} ${unit}/次`, job.monthly && "月卡 ×1.1",
     result.locked && !collectionTeamMeetsTarget(job, summary) && "锁定队伍未达标",
     result.locked && "已锁定", result.pinsOnly && "仅保留已锁厨师",
     result.pinsOnly && collectionUnassignedNote(result)].filter(Boolean);

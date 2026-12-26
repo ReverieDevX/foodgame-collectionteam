@@ -213,7 +213,7 @@ function currentCollectionJob(area = collectArea.value, mode = collectMode()) {
   const { people, target } = collectionAreaSettings(mode, area);
   const map = mode === "veg" ? findVegMap(area) : null;
   const bonuses = { ...collectionHarvest, baseTrainingBonus: collectionBaseTrainingBonus(mode, area),
-    bonusObjective: mode === "veg" && !vegMaterialSelections.get(area),
+    bonusObjective: false,
     trainingEffects: mode === "condiment" ? [] : gatheringTrainingEffects(collectionCatalog, collectionTrainingArchive(), collectTraining.value === "full") };
   return collectionJob(mode, area, condimentSelections.get(area) ?? 0, target, people, map, bonuses,
     mode === "veg" ? vegMaterialSelections.get(area) : "");
@@ -462,7 +462,7 @@ function renderCollectionMode() {
   byId("collection-equip150-label").hidden = !condiment;
   byId("collection-equip150").checked = Boolean(settings.equip150);
   collectSeason.closest("label").hidden = !veg;
-  collectMonthly.closest("label").hidden = !veg;
+
   collectHarvestLevel.closest("label").hidden = !veg;
   collectCondimentPool.closest("label").hidden = !condiment;
   collectHarvestLevel.value = String(collectionHarvest.level);
@@ -470,7 +470,7 @@ function renderCollectionMode() {
   collectSeason.checked = collectionHarvest.season;
   collectMonthly.checked = collectionHarvest.monthly;
   byId("collection-method").textContent = condiment
-    ? "调料按所选入池模式试算，每周期模拟抽取一次。队伍推荐仍按目标档位和技能加成排序。"
+    ? "调料按所选入池模式试算，每周期模拟抽取一次。队伍达标后比较目标品质的结算抽数，掉落期望按各品质抽数乘对应概率。"
     : veg
       ? "菜园按地点等级、采集点和测试服 1.24 的食材耗时试算。季节循环按四季各 7 天加权。"
       : "玉片按测试服 1.24 点数低档估算满仓产量。时产相同时优先匹配基础采集属性。";

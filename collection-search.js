@@ -10,13 +10,13 @@ function collectionCriticalKey(entry) {
 }
 
 function collectionCandidateRate(job, people, others = []) {
-  if (job.mode === "condiment" || job.bonusObjective) {
+  if (job.bonusObjective) {
     const fixedScore = others.reduce((total, entry) => total + entry.score, job.baseTrainingBonus || 0);
     return (entry) => fixedScore + entry.score;
   }
   const cache = new Map();
   return (entry, points) => {
-    const key = `${points}|${entry.material}|${entry.timeReduction || 0}|${collectionCriticalKey(entry)}`;
+    const key = `${points}|${entry.material}|${entry.condiment || 0}|${entry.timeReduction || 0}|${entry.yongzhengBonus || 0}|${collectionCriticalKey(entry)}`;
     if (!cache.has(key)) {
       cache.set(key, collectionRate(job, points, people, collectionBonuses([...others, entry], job.baseTrainingBonus)));
     }
@@ -33,8 +33,9 @@ function teamSizeOptions(groups, count, required, harvest, pointLimit = Infinity
     for (const entry of group) {
       const id = entry.chef.chefId;
       const option = { entry, id, points: entry.points + count * entry.teamAura, unique: uniqueCollectionEquip(entry),
-        time: harvest ? entry.timeReduction || 0 : 0, critical: harvest ? collectionCriticalKey(entry) : "", suits: entry.suits.length,
-        gain: harvest ? entry.material : entry.score, affinity: job ? collectionAffinity(entry, job) : 0 };
+        time: harvest ? entry.timeReduction || 0 : 0, yongzhengBonus: harvest ? entry.yongzhengBonus || 0 : 0,
+        critical: harvest ? collectionCriticalKey(entry) : "", suits: entry.suits.length,
+        gain: harvest ? entry.material + (entry.condiment || 0) : entry.score, affinity: job ? collectionAffinity(entry, job) : 0 };
       if (required.has(id)) {
         retained.get(id).push(option);
         continue;
@@ -44,7 +45,7 @@ function teamSizeOptions(groups, count, required, harvest, pointLimit = Infinity
       option.procs = harvest ? entry.criticalTerms.filter(({ value }) => value !== 0)
         .slice().sort((a, b) => b.chance - a.chance || b.value - a.value) : [];
       const negative = option.procs.some(({ value }) => value < 0);
-      const key = [option.unique, option.time, negative ? option.critical : "", stockLimits ? entry.equip?.equipId : 0].join("|");
+      const key = [option.unique, option.time, option.yongzhengBonus, negative ? option.critical : "", stockLimits ? entry.equip?.equipId : 0].join("|");
       if (!categories.has(key)) categories.set(key, []);
       categories.get(key).push(option);
     }
@@ -84,7 +85,7 @@ function pruneCollectionStates(row, preferSuits, pointLimit = Infinity) {
     Math.min(b.points, pointLimit) - Math.min(a.points, pointLimit)
     || b.gain - a.gain || b.affinity - a.affinity || a.points - b.points);
   for (const [key, state] of ordered) {
-    const category = [state.unique, state.time, state.critical, preferSuits ? state.suits : 0, state.stockKey].join("|");
+    const category = [state.unique, state.time, state.yongzhengBonus, state.critical, preferSuits ? state.suits : 0, state.stockKey].join("|");
     const best = gains.get(category) || [];
     if (best.some((gain, fit) => fit >= state.affinity && gain >= state.gain)) row.delete(key);
     else {
@@ -138,12 +139,14 @@ function harvestCompletionBound(job, count, groups, forced) {
   const pointBounds = suffix("points");
   const meanBounds = suffix("mean");
   const timeBounds = suffix("time");
+  const yongzhengBounds = suffix("yongzhengBonus");
   const upperRate = harvestRateEnvelope(job, count);
-  return (index, missing, points, mean, time) => {
+  return (index, missing, points, mean, time, yongzhengBonus) => {
     const upperPoints = points + pointBounds[index][missing];
     const progress = Math.min(upperPoints, job.target);
     if (progress !== incumbent.progress) return progress > incumbent.progress;
-    return upperRate(upperPoints, mean + meanBounds[index][missing], time + timeBounds[index][missing]) >= incumbent.rate;
+    return upperRate(upperPoints, mean + meanBounds[index][missing], time + timeBounds[index][missing],
+      yongzhengBonus + yongzhengBounds[index][missing]) >= incumbent.rate;
   };
 }
 
@@ -159,7 +162,7 @@ function collectionTeamStates(groups, count, required, harvest, limit, boundedJo
   // Keep a separate tie-break frontier for the single-chef suit preference.
   const preferSuits = count === 1;
   const rows = Array.from({ length: count + 1 }, () => new Map());
-  rows[0].set(0, { points: 0, gain: 0, mean: 0, unique: 0, time: 0, suits: 0, critical: 0, affinity: 0 });
+  rows[0].set(0, { points: 0, gain: 0, mean: 0, unique: 0, time: 0, yongzhengBonus: 0, suits: 0, critical: 0, affinity: 0 });
   const signatures = [""];
   const signatureIds = new Map([["", 0]]);
   const merges = [];
@@ -186,7 +189,7 @@ function collectionTeamStates(groups, count, required, harvest, limit, boundedJo
     ? boundedJobs.map((job) => nonnegativeHarvestBonuses(job, groups)
       ? harvestCompletionBound(job, count, optionsByChef, forced.length) : null) : [];
   const canImprove = bounds.length === 1 ? bounds[0] : bounds.length && bounds.every(Boolean)
-    ? (index, missing, points, mean, time) => bounds.some((bound) => bound(index, missing, points, mean, time)) : null;
+    ? (...args) => bounds.some((bound) => bound(...args)) : null;
   for (const [index, options] of optionsByChef.entries()) {
     for (let size = Math.min(count, index + 1); size > 0; size--) {
       for (const previous of rows[size - 1].values()) {
@@ -204,7 +207,8 @@ function collectionTeamStates(groups, count, required, harvest, limit, boundedJo
           const points = previous.points + option.points;
           const mean = harvest ? previous.mean + option.mean : 0;
           const time = previous.time + option.time;
-          if (canImprove && !canImprove(index + 1, count - size, points, mean, time)) continue;
+          const yongzhengBonus = previous.yongzhengBonus + option.yongzhengBonus;
+          if (canImprove && !canImprove(index + 1, count - size, points, mean, time, yongzhengBonus)) continue;
           const unique = previous.unique | option.unique;
           let critical = previous.critical || option.criticalId;
           if (previous.critical && option.criticalId) {
@@ -220,20 +224,20 @@ function collectionTeamStates(groups, count, required, harvest, limit, boundedJo
           const affinity = previous.affinity + option.affinity;
           const stagePoints = nonnegative ? Math.min(points, limit) : points;
           const suitKey = preferSuits ? suits : 0;
-          const key = !stockLimits && !time && integerPoints && critical < Number.MAX_SAFE_INTEGER / (pointCount * suitCount * fitCount * 4) - 1
+          const key = !stockLimits && !time && !yongzhengBonus && integerPoints && critical < Number.MAX_SAFE_INTEGER / (pointCount * suitCount * fitCount * 4) - 1
             ? (((critical * 4 + unique) * suitCount + suitKey) * pointCount + stagePoints) * fitCount + affinity
-            : [stagePoints, unique, time, critical, suitKey, affinity, stockKey].join("|");
+            : [stagePoints, unique, time, yongzhengBonus, critical, suitKey, affinity, stockKey].join("|");
           const old = rows[size].get(key);
           const pointDifference = old ? (stagePoints === condimentLimit ? old.points - points : points - old.points) : 0;
           if (!old || (gain - old.gain || pointDifference || suits - old.suits) > 0) {
-            rows[size].set(key, { previous, entry: option.entry, points, unique, time, critical, suits, gain, mean, affinity, stock, stockKey });
+            rows[size].set(key, { previous, entry: option.entry, points, unique, time, yongzhengBonus, critical, suits, gain, mean, affinity, stock, stockKey });
           }
         }
       }
       if (index % 8 === 7 || index === optionsByChef.length - 1) {
         if (canImprove && size < count) {
           for (const [key, state] of rows[size]) {
-            if (!canImprove(index + 1, count - size, state.points, state.mean, state.time)) rows[size].delete(key);
+            if (!canImprove(index + 1, count - size, state.points, state.mean, state.time, state.yongzhengBonus)) rows[size].delete(key);
           }
         }
         pruneCollectionStates(rows[size], preferSuits, condimentLimit);
@@ -250,19 +254,19 @@ function selectCollectionTeam(groups, job, required, requireTarget, sharedStates
   const empty = { team: [], points: 0 };
   if (!count || count < required.size) return empty;
   const harvest = job.mode !== "condiment";
-  const exactHarvest = harvest && !job.bonusObjective && !seedOnly;
+  const exactHarvest = !job.bonusObjective && (!seedOnly || !harvest);
   const limit = Math.max(job.target, sharedLimit, job.mode === "jade" ? jadeStages.at(-1) : 0,
     ...(job.map?.materials || []).map((item) => item.skill));
   const cacheKey = [count, limit, exactHarvest].join("|");
   let states = sharedStates?.get(cacheKey);
   if (!states) {
-    states = collectionTeamStates(groups, count, required, exactHarvest, limit, exactHarvest ? sharedJobs || [job] : null, job, stockLimits);
+    states = collectionTeamStates(groups, count, required, exactHarvest, limit, exactHarvest && harvest ? sharedJobs || [job] : null, job, stockLimits);
     sharedStates?.set(cacheKey, states);
   }
   let best;
   const rates = new Map();
   const outcomesByCritical = new Map();
-  const upperRate = exactHarvest && nonnegativeHarvestBonuses(job, groups) ? harvestRateEnvelope(job, count) : null;
+  const upperRate = harvest && exactHarvest && nonnegativeHarvestBonuses(job, groups) ? harvestRateEnvelope(job, count) : null;
   const finalists = [];
   let bestProgress = -Infinity;
   for (const state of states.values()) {
@@ -274,7 +278,7 @@ function selectCollectionTeam(groups, job, required, requireTarget, sharedStates
       finalists.length = 0;
       bestProgress = progress;
     }
-    finalists.push({ state, upper: upperRate ? upperRate(points, state.mean, state.time) : Infinity });
+    finalists.push({ state, upper: upperRate ? upperRate(points, state.mean, state.time, state.yongzhengBonus) : Infinity });
   }
   if (upperRate) finalists.sort((left, right) => right.upper - left.upper);
   for (const { state, upper } of finalists) {
@@ -282,17 +286,17 @@ function selectCollectionTeam(groups, job, required, requireTarget, sharedStates
     const { points, suits } = state;
     let rate = (job.baseTrainingBonus || 0) + state.gain;
     if (exactHarvest) {
-      const key = [Math.min(points, limit), state.gain, state.time, state.critical].join("|");
+      const key = [Math.min(points, limit), state.gain, state.time, state.yongzhengBonus, state.critical].join("|");
       if (!rates.has(key)) {
         const outcomes = harvestCriticalOutcomesForKey(state.critical, outcomesByCritical);
-        rates.set(key, collectionRate(job, points, count, { material: rate, timeReduction: state.time }, outcomes));
+        rates.set(key, collectionRate(job, points, count, { material: rate, timeReduction: state.time, yongzhengBonus: state.yongzhengBonus }, outcomes));
       }
       rate = rates.get(key);
     } else if (harvest && !job.bonusObjective) {
       rate = collectionRate(job, points, count, { material: rate, criticalTerms: [] });
     }
     const excess = job.mode === "condiment" && points >= job.target && best?.points >= job.target ? best.points - points : 0;
-    if (!best || (rate - best.rate || state.affinity - best.state.affinity || excess || suits - best.suits || points - best.points) > 0) {
+    if (!best || (rate - best.rate || (job.mode === "condiment" ? state.gain - best.state.gain : 0) || state.affinity - best.state.affinity || excess || suits - best.suits || points - best.points) > 0) {
       best = { state, points, rate, suits };
     }
   }
@@ -316,7 +320,7 @@ function prepareCollectionSearch(catalog, job, source, gear, archive, config, sh
       if (!cache.has(target)) {
         // Crop locations with the same gathering stat use identical chef metrics.
         const key = sharedGroups && job.mode === "veg" && !config?.pins?.length
-          ? JSON.stringify([job.keys, config?.defaultEquip, config?.fillEquip, collectionUniqueEquipMask(config), config?.jadeGear,
+          ? JSON.stringify([job.keys, Boolean(job.map?.cooldown), config?.defaultEquip, config?.fillEquip, collectionUniqueEquipMask(config), config?.jadeGear,
             job.trainingEffects, [...(config?.excludedEquips || [])], config?.allowUnmatched, config?.regionalIds])
           : null;
         if (key && !sharedGroups.has(key)) {

@@ -21,6 +21,7 @@ const condimentAreas = Object.fromEntries(["伊尹阁", "彭铿阁", "庖丁阁"
 const condimentStages = harvestData.condiments["易牙阁"].flavors.sweet;
 const condimentTarget = condimentStages.at(-1);
 const maxGatheringPoints = 9999;
+const yongzhengChefId = 285;
 
 function collectionChefSources({ origin }) {
   return String(origin || "").split(/<br\s*\/?\s*>|[\r\n、，,；;｜|]+/i).map((source) => source.trim()).filter(Boolean);
@@ -146,7 +147,10 @@ function jadeDescription(catalog, amber, level) {
 }
 
 function baseLoadoutEffects(catalog, chef, loadout, suits = equippedSuits(catalog, loadout.ambers)) {
-  const innate = skillEntries(catalog, chef.skill);
+  const innateSkills = skillEntries(catalog, chef.skill);
+  const innate = chef.chefId === yongzhengChefId ? innateSkills.map((effect) =>
+    effect.type === "ExploreTime" && effect.cal === "Percent" && effect.value === -20
+      ? { ...effect, yongzheng: true } : effect) : innateSkills;
   const learned = loadout.trained ? skillEntries(catalog, (Array.isArray(chef.ultimateSkillList)
     ? chef.ultimateSkillList : [chef.ultimateSkillList]).filter((id) => id !== 1230)) : [];
   const appliesToSelf = (effect) => effect.condition === "Self" && isSimpleEffect(effect, chef);
@@ -211,7 +215,7 @@ function materialScore(effects, job) {
       }
     }
     const targetedFood = job.mode === "veg" && effect.type === gatheringMaterialEffects[job.keys?.[0]];
-    if (job.mode === "jade" || (effect.type !== "Material_Gain" && !targetedFood
+    if ((effect.type !== "Material_Gain" && !targetedFood
       && !(job.mode === "veg" && effect.type === "ExtraExploreGain"))) continue;
     if (effect.chance == null) {
       material += effect.value;
@@ -286,13 +290,17 @@ function collectionMetricsForEffects(chef, effects, job) {
   const timeEffect = personal.filter(({ type, cal, value }) => type === "ExploreTime" && cal === "Percent" && value < 0);
   const hasRequiredPoints = job.mode === "condiment" || job.keys.every((key) => stats[key] > 0);
   const eligible = hasRequiredPoints && (job.mode !== "jade" || job.keys.every((key) => bestGather.includes(key)));
-  const timeReduction = job.mode === "veg" && points > 0 ? timeEffect.reduce((sum, effect) => sum - effect.value, 0) : 0;
+  const activeTimeEffects = job.mode === "veg" && points > 0 ? timeEffect : [];
+  // The 1.24 calculator treats Yongzheng's own skill as a yield multiplier.
+  const yongzhengEffect = (job.mode !== "veg" || job.map?.cooldown) && timeEffect.find((effect) => effect.yongzheng);
+  const yongzhengBonus = yongzhengEffect ? -yongzhengEffect.value : 0;
+  const timeReduction = activeTimeEffects.reduce((sum, effect) => effect === yongzhengEffect ? sum : sum - effect.value, 0);
   // The reference applies participating chefs' unconditioned gathering auras to every team member.
   const teamAura = job.mode !== "condiment" ? effects.filter((effect) =>
     effect.condition === "Partial" && !effect.conditionType && !effect.tag && effect.cal === "Abs"
       && job.keys.includes(collectionStatFields[effect.type])
   ).reduce((sum, effect) => sum + effect.value, 0) : 0;
-  return { stats, points, teamAura, timeReduction, hasRequiredPoints, eligible, ...materialScore(personal, job) };
+  return { stats, points, teamAura, timeReduction, yongzhengBonus, hasRequiredPoints, eligible, ...materialScore(personal, job) };
 }
 
 function collectionMetric(catalog, chef, loadout, job) {
@@ -327,7 +335,9 @@ function collectionBonuses(team, baseTraining = 0) {
     condimentThreeStar += entry.condimentThreeStar || 0;
     criticalTerms.push(...entry.criticalTerms);
   }
-  return { material, score, condiment, condimentThreeStar, criticalTerms, timeReduction: team.reduce((sum, entry) => sum + (entry.timeReduction || 0), 0) };
+  return { material, score, condiment, condimentThreeStar, criticalTerms,
+    timeReduction: team.reduce((sum, entry) => sum + (entry.timeReduction || 0), 0),
+    yongzhengBonus: team.reduce((sum, entry) => sum + (entry.yongzhengBonus || 0), 0) };
 }
 
 function summarizeCollectionTeam(catalog, loadouts, job) {
@@ -358,7 +368,8 @@ function summarizeCollectionTeam(catalog, loadouts, job) {
   const invalidMembers = team.filter((entry) => !entry.hasRequiredPoints);
   const forecast = invalidMembers.length ? null : collectionForecast(job, points, team.length, bonuses);
   return { team, points, aura, stage, activeJob, bonuses, baseTraining, invalidMembers, yield: forecast,
-    goalRate: invalidMembers.length ? 0 : collectionGoalRate(job, forecast, bonuses.score) };
+    goalRate: invalidMembers.length || !team.length ? 0 : job.mode === "condiment"
+      ? collectionRate(activeJob, points, team.length, bonuses) : collectionGoalRate(job, forecast, bonuses.score) };
 }
 
 function collectionTeamMeetsTarget(job, summary) {
